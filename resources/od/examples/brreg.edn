@@ -1,0 +1,29 @@
+;; Look up a company in Brønnøysundregistrene (the Central Coordinating Register
+;; for Legal Entities) from a bank transaction, and link the transaction to it.
+;; Open data: no key needed. Searches by name, or fetches one organisation by
+;; its number when that input is filled in.
+{:kind :http-json
+ :lookup {:label "Look up company (Brønnøysund)"
+          :applies-to #{:transaction/Transaction}
+          :inputs {:name {:label "Company name"
+                          :from :transaction/text
+                          ;; Tidy the bank text before searching. Each pattern is removed.
+                          :clean ["^(?i)(vipps|varekjøp|kortkjøp|visa)\\s*\\*?\\s*"
+                                  "(?i)\\s+(oslo|bergen|trondheim|stavanger|kristiansand|tromsø)$"]}
+                   :orgnr {:label "Organisation number (optional, overrides the name)"}}
+          :link :transaction/counterparty}
+ :http {:url "https://data.brreg.no/enhetsregisteret/api/enheter?navn={name}&size=10"
+        :url-by {:orgnr "https://data.brreg.no/enhetsregisteret/api/enheter/{orgnr}"}
+        :allow-hosts #{"data.brreg.no"}}
+ :items [:_embedded :enheter]
+ :items-by {:orgnr []}
+ :map {:type :organisation/Organisation
+       :identity [:organisasjonsnummer]
+       :attrs {:organisation/name     [:navn]
+               :organisation/orgnr    [:organisasjonsnummer]
+               :organisation/form     [:organisasjonsform :beskrivelse]
+               :organisation/address  [:forretningsadresse :adresse 0]
+               :organisation/postcode [:forretningsadresse :postnummer]
+               :organisation/city     [:forretningsadresse :poststed]
+               :organisation/industry [:naeringskode1 :beskrivelse]
+               :organisation/website  [:hjemmeside]}}}

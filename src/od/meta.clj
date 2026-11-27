@@ -120,7 +120,7 @@
     {:types (into {} (map (juxt :type identity)) types)
      :attrs attrs}))
 
-(reg/set-dynamic-loader! from-db)
+(reg/add-dynamic-loader! :a-meta from-db)
 
 ;; ---------------------------------------------------------------- checks
 

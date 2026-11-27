@@ -21,7 +21,11 @@
   ([] (start! {}))
   ([{:keys [file port] :or {port 8080}}]
    (when-let [server (:server @state)] (web/stop! server))
-   (let [st (if file (store/open file) (examples/load-sample! (store/create)))]
+   (let [st (if file
+              (store/open file)
+              (-> (store/create)
+                  examples/load-sample!
+                  (examples/load-bank-example! (examples/write-example-csv! (System/getProperty "java.io.tmpdir")))))]
      (reset! state {:store st :server (web/start! st {:port port})})
      (println (str "http://localhost:" port))
      st)))

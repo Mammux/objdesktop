@@ -11,8 +11,9 @@
   defined in the store can never replace a built-in one.")
 
 (defonce ^:private registry (atom {:types {} :attrs {} :actions {}}))
-(defonce ^:private dynamic (atom {:types {} :attrs {}}))
-(defonce ^:private dynamic-loader (atom nil))
+(def ^:private empty-layer {:types {} :attrs {} :actions {}})
+(defonce ^:private dynamic (atom empty-layer))
+(defonce ^:private dynamic-loaders (atom {}))
 
 (def core-attrs
   [{:attr :entity/id :kind :string :unique true}
@@ -84,17 +85,21 @@
 
 ;; ---------------------------------------------------------------- the store layer
 
-(defn set-dynamic-loader!
-  "f takes a Datascript db and returns {:types {type def} :attrs {attr def}}."
-  [f]
-  (reset! dynamic-loader f))
+(defn add-dynamic-loader!
+  "Register a loader under key k. f takes a Datascript db and returns part of
+  the store layer: {:types {type def} :attrs {attr def} :actions {id action}}.
+  Loaders run in key order, so later ones can see what earlier ones loaded."
+  [k f]
+  (swap! dynamic-loaders assoc k f))
 
-(defn clear-dynamic! [] (reset! dynamic {:types {} :attrs {}}))
+(defn clear-dynamic! [] (reset! dynamic empty-layer))
 
 (defn load-dynamic!
   "Reload the store layer from a Datascript db."
   [db]
-  (reset! dynamic (if-let [f @dynamic-loader] (f db) {:types {} :attrs {}})))
+  (reset! dynamic empty-layer)
+  (doseq [[_ f] (sort-by key @dynamic-loaders)]
+    (swap! dynamic #(merge-with merge % (f db)))))
 
 (defn dynamic-snapshot [] @dynamic)
 (defn restore-dynamic! [snapshot] (reset! dynamic snapshot))
@@ -114,10 +119,11 @@
   (swap! registry assoc-in [:actions id] action)
   id)
 
-(defn action [id] (get-in @registry [:actions id]))
+(defn action [id]
+  (or (get-in @registry [:actions id]) (get-in @dynamic [:actions id])))
 
 (defn actions-for [type]
-  (->> (vals (:actions @registry))
+  (->> (concat (vals (:actions @registry)) (vals (:actions @dynamic)))
        (filter (fn [{:keys [applies-to]}]
                  (or (= :any applies-to) (contains? applies-to type))))
        (sort-by (juxt #(if (= :any (:applies-to %)) 1 0) :label))))

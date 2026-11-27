@@ -60,6 +60,7 @@ button.small{min-height:30px;padding:4px 10px;font-size:12px}
 .buttons{display:flex;gap:8px;justify-content:flex-end}
 .error{color:#A33A00;font-weight:600}
 ul.objects{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 14px;list-style:none}ul.objects li{padding:6px 0}
+li.choice button{white-space:nowrap}li.choice{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid #F0EEE9}li.choice:last-child{border-bottom:0}
 pre.code{margin:0;font:12px/1.5 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;background:#F7F6F2;border-radius:6px;padding:8px 10px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 ")
@@ -373,6 +374,14 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                       [:p [:a {:href (entity-url id)} (str "← " (store/label s id))]]
                       [:h1 (:label action)]
                       (:view result)
+                      (when-let [choices (seq (:choices result))]
+                        [:ul {:class "objects"}
+                         (for [{:keys [label details button params]} choices]
+                           [:li {:class "choice"}
+                            [:div [:strong label] [:div {:class "muted"} details]]
+                            [:form {:method "post" :action (action-url id (:id action))}
+                             (for [[k v] params] [:input {:type "hidden" :name (kw-path k) :value v}])
+                             [:button {:type "submit" :class "small"} (or button "Choose")]]])])
                       (when-let [{nxt :action :keys [label params]} (:next result)]
                         [:form {:method "post" :action (action-url id nxt)}
                          (for [[k v] params] [:input {:type "hidden" :name (kw-path k) :value v}])

@@ -44,7 +44,7 @@
     (catch Exception e
       (refuse (str "The spec isn't valid EDN: " (ex-message e))))))
 
-(defn- path? [p] (and (vector? p) (every? #(or (keyword? %) (string? %) (int? %)) p)))
+(defn path? [p] (and (vector? p) (every? #(or (keyword? %) (string? %) (int? %)) p)))
 
 
 (defn- check-mapping [errors where {:keys [type identity attrs]}]
@@ -64,6 +64,24 @@
                   :when err]
               err)))))
 
+(defn- placeholders [url] (set (map (comp keyword second) (re-seq #"\{([a-zA-Z0-9_-]+)\}" (str url)))))
+
+(defn- check-lookup [{:keys [lookup http kind] :as spec}]
+  (let [{:keys [applies-to inputs link]} lookup
+        input-keys (set (keys inputs))]
+    (cond-> []
+      (not= kind :http-json) (conj "A :lookup source must be :kind :http-json.")
+      (not (and (coll? applies-to) (seq applies-to))) (conj ":lookup :applies-to should list the types that get the action.")
+      (coll? applies-to) (into (for [t applies-to :when (not (reg/type-def t))]
+                                 (str ":lookup :applies-to " (pr-str t) " is not a known type.")))
+      (not (and (map? inputs) (seq inputs))) (conj ":lookup :inputs should name at least one input.")
+      (not (or (keyword? link) (map? link))) (conj ":lookup :link should name the reference attribute to set.")
+      (not (get-in spec [:map :identity])) (conj "A lookup needs :map :identity, so results can be told apart.")
+      true (into (for [url (cons (:url http) (vals (:url-by http)))
+                       p (placeholders url)
+                       :when (not (input-keys p))]
+                   (str "The URL uses {" (name p) "}, which is not one of the :inputs."))))))
+
 (defn check-spec
   "A list of problems with a spec, empty when it's fine."
   [{:keys [kind http csv map] :as spec}]
@@ -76,6 +94,7 @@
                  (and (= kind :csv) (some? (:separator csv)) (not= 1 (count (str (:separator csv)))))
                  (conj ":csv :separator should be one character, like \";\"."))]
     (cond-> errors
+      (:lookup spec) (into (check-lookup spec))
       (map? map) (check-mapping ":map " map)
       (map? map) (into (for [[a v] (:attrs map)
                              :when (and (map? v) (:ref v))
@@ -138,30 +157,59 @@
       (int? k) (recur (when (sequential? x) (nth x k nil)) more)
       :else (recur (get x (if (keyword? k) (name k) k)) more))))
 
+(defn fill-template
+  "Replace {name} in a URL with URL-encoded input values."
+  [url inputs]
+  (str/replace url #"\{([a-zA-Z0-9_-]+)\}"
+               (fn [[_ k]]
+                 (let [v (get inputs (keyword k))]
+                   (when (str/blank? (str v)) (refuse (str "Please fill in " k ".")))
+                   (str/replace (java.net.URLEncoder/encode (str/trim (str v)) "UTF-8") "+" "%20")))))
+
 (defn fetch-json
-  "Records from a JSON API, following pagination. Returns {:items [...] :pages n}."
-  [{:keys [http items paginate]}]
-  (let [{:keys [url allow-hosts headers auth]} http
-        headers (merge {"Accept" "application/json"} headers (auth-headers auth))
-        max-pages (or (:max-pages paginate) 20)]
-    (loop [url url pages 0 acc []]
-      (let [uri (allowed-url! url allow-hosts)
-            {:keys [status body] :as resp} (http-get uri headers)]
-        (when-not (<= 200 status 299)
-          (refuse (str "The server answered " status " for " url)))
-        (let [data (try (json/read-str body) (catch Exception e (refuse (str "The response isn't JSON: " (ex-message e)))))
-              batch (get-path data (or items []))
-              _ (when-not (sequential? batch)
-                  (refuse (str ":items " (pr-str (or items [])) " doesn't point at a list in the response.")))
-              acc (into acc batch)
-              pages (inc pages)
-              next-url (case (:type paginate)
-                         :link-header (next-link (get-in resp [:headers "link"]))
-                         :next-field (get-path data (:path paginate))
-                         nil)]
-          (if (and next-url (< pages max-pages) (seq batch))
-            (recur (str (.resolve uri ^String next-url)) pages acc)
-            {:items acc :pages pages}))))))
+  "Records from a JSON API, following pagination. Returns {:items [...] :pages n}.
+  opts: :url and :items override the spec's; :lookup? treats 404 and a missing
+  list as no results instead of an error."
+  ([spec] (fetch-json spec {}))
+  ([{:keys [http paginate] :as spec} {:keys [lookup?] :as opts}]
+   (let [{:keys [allow-hosts headers auth]} http
+         url (or (:url opts) (:url http))
+         items (or (:items opts) (:items spec) [])
+         headers (merge {"Accept" "application/json"} headers (auth-headers auth))
+         max-pages (or (:max-pages paginate) (if lookup? 1 20))]
+     (loop [url url pages 0 acc []]
+       (let [uri (allowed-url! url allow-hosts)
+             {:keys [status body] :as resp} (http-get uri headers)]
+         (if (and lookup? (= 404 status))
+           {:items acc :pages (inc pages)}
+           (do
+             (when-not (<= 200 status 299)
+               (refuse (str "The server answered " status " for " url)))
+             (let [data (try (json/read-str body) (catch Exception e (refuse (str "The response isn't JSON: " (ex-message e)))))
+                   batch (get-path data items)
+                   batch (cond (sequential? batch) batch
+                               (and (map? batch) lookup?) [batch]
+                               (and (nil? batch) lookup?) []
+                               :else (refuse (str ":items " (pr-str items) " doesn't point at a list in the response.")))
+                   acc (into acc batch)
+                   pages (inc pages)
+                   next-url (case (:type paginate)
+                              :link-header (next-link (get-in resp [:headers "link"]))
+                              :next-field (get-path data (:path paginate))
+                              nil)]
+               (if (and next-url (< pages max-pages) (seq batch))
+                 (recur (str (.resolve uri ^String next-url)) pages acc)
+                 {:items acc :pages pages})))))))))
+
+(defn fetch-lookup
+  "Records for a lookup with these inputs. :url-by and :items-by pick a URL
+  (and list path) by the first input that has a value; otherwise :url."
+  [{:keys [http items-by] :as spec} inputs]
+  (let [k (first (for [k (keys (:url-by http)) :when (not (str/blank? (str (get inputs k))))] k))
+        url (if k (get-in http [:url-by k]) (:url http))]
+    (fetch-json spec {:url (fill-template url inputs)
+                      :items (if (and k (contains? items-by k)) (get items-by k) (:items spec))
+                      :lookup? true})))
 
 (defn read-csv
   "Records from a CSV file: one map per row, keyed by the header row."
@@ -229,6 +277,14 @@
   (let [md (MessageDigest/getInstance "SHA-256")]
     (apply str (map #(format "%02x" %) (take 12 (.digest md (.getBytes (pr-str x) "UTF-8")))))))
 
+(defn identity-value
+  "The identity of a record, as a string, or nil."
+  [item identity]
+  (when identity
+    (let [paths (if (path? identity) [identity] identity)
+          vs (map #(get-path item %) paths)]
+      (when-not (some nil? vs) (str/join "|" vs)))))
+
 (defn- external-id [source-id type identity item mapped]
   (let [key (if identity
               (let [paths (if (path? identity) [identity] identity)
@@ -292,6 +348,8 @@
            (if-let [id (existing-id s ext)] {:id id} {:new ext})
            v))))
 
+(declare plan-items)
+
 (defn plan
   "Fetch and map without writing. Returns
   {:objects [{:ext :type :attrs :id :status :changes}] :errors [...] :pages n :count n}."
@@ -299,8 +357,13 @@
   ([s source-id spec file]
    (let [problems (check-spec spec)]
      (when (seq problems) (refuse (str "The spec has problems: " (str/join " " problems)))))
-   (let [{:keys [items pages]} (fetch spec file)
-         objects (atom {})
+   (let [{:keys [items pages]} (fetch spec file)]
+     (plan-items s source-id spec items pages))))
+
+(defn plan-items
+  "Map already fetched records to a plan, without writing."
+  [s source-id spec items pages]
+   (let [objects (atom {})
          errors (atom [])]
      (doseq [[i item] (map-indexed vector items)]
        (map-object {:source-id source-id :objects objects :errors errors :index i} (:map spec) item))
@@ -317,7 +380,7 @@
        {:objects (vec objs)
         :errors @errors
         :pages pages
-        :count (count items)}))))
+        :count (count items)})))
 
 (defn summary [{:keys [objects errors count]}]
   (let [n (frequencies (map :status objects))]
@@ -326,8 +389,11 @@
          (when (seq errors) (str ", " (clojure.core/count errors) " problems")))))
 
 (defn apply!
-  "Commit a plan as one transaction, and record the run on the source."
-  [s source-id the-plan]
+  "Commit a plan as one transaction, and record the run on the source.
+  opts: :description, and :extra, a function given ref-of (external id ->
+  reference usable in this transaction) that returns more tx ops."
+  ([s source-id the-plan] (apply! s source-id the-plan {}))
+  ([s source-id the-plan {:keys [description extra]}]
   (let [tempid #(str "new:" %)
         ref-of (fn [v]
                  (if-let [ext (:ext v)]
@@ -354,8 +420,9 @@
                                                                :else v)]))]
               op)
             [[:db/add src :source/last-run (Date.)]
-             [:db/add src :source/last-result (summary the-plan)]])]
-    (store/transact! s (str "Import " (store/label s source-id) ": " (summary the-plan)) (vec tx))))
+             [:db/add src :source/last-result (summary the-plan)]]
+            (when extra (extra #(ref-of {:ext %}))))]
+    (store/transact! s (or description (str "Import " (store/label s source-id) ": " (summary the-plan))) (vec tx)))))
 
 (defn imported-ids [s source-id]
   (when-let [e (store/eid s source-id)]

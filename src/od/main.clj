@@ -25,7 +25,9 @@
   (let [{:keys [file port sample] :as opts} (parse-args args)
         s (store/open file)]
     (when (and sample (zero? (store/version s)))
-      (examples/load-sample! s))
+      (examples/load-sample! s)
+      (examples/load-bank-example!
+       s (examples/write-example-csv! (.getParentFile (io/file (.getAbsolutePath (io/file file)))))))
     (web/start! s opts)
     (println (str "Object Desktop on http://localhost:" port "  (store: " file ", "
                   (count (store/all-ids s)) " objects)"))

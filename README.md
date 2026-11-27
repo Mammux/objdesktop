@@ -20,7 +20,9 @@ of it is generated from the type registry, so a new type or action needs no UI c
 - **Sources**: JSON APIs and CSV files described by a spec, also stored as
   objects. A preview shows what an import would change before anything is
   written; an import is one undoable step, and imported objects link back to
-  their source.
+  their source. A **lookup source** fetches on demand instead: it adds an
+  action to the types you choose, such as looking up the company behind a
+  bank transaction in Brønnøysundregistrene.
 - **Browser**: a small local web app on the JDK's built-in HTTP server. It listens on
   127.0.0.1 only, refuses cross-origin form posts, and reloads pages when the store changes.
 
@@ -39,7 +41,9 @@ clojure -M:run --sample
 ```
 
 Then open http://localhost:8080. `--sample` fills an empty store with a few
-objects to explore; leave it out to start empty. The store is saved to
+objects to explore, plus a bank example: Transaction and Organisation types,
+a bank CSV source with a sample export, and a Brønnøysund lookup source.
+Leave it out to start empty. The store is saved to
 `~/.object-desktop/store.edn`. Other options: `--file PATH`, `--port N`.
 
 Things to try:
@@ -50,6 +54,9 @@ Things to try:
 - Use **Add to project** on any object, then **Undo last change** in the top bar,
   or undo any earlier change from the **Log**.
 - Create objects from the form at the bottom of each type's page.
+- Open **Source › Bank export** and run **Preview import**, then **Import
+  these**. Open a REMA transaction and run **Look up company (Brønnøysund)**:
+  pick a result, and both REMA transactions are linked to the company.
 - Define a type of your own (next section).
 
 ## Defining types in the browser
@@ -133,6 +140,52 @@ never in the spec: `:auth` names an environment variable (`:bearer`, or
 `{:type :header :name "X-Api-Key" :env "..."}`), which you set before starting
 the desktop. Specs are plain EDN: no reader tags, no code.
 
+## Lookup sources: fetching on demand
+
+A source with a `:lookup` section doesn't import on its own. It adds an action
+to the types it names, which runs only when you ask, on one object:
+
+1. The form is prefilled from the object (for example the transaction's text,
+   tidied by `:clean` patterns), and you can change it.
+2. The search runs and the results are shown as choices; nothing is written.
+3. **Use this** imports that one result and links it from the object, and if
+   you agreed, from other objects with the same text, in one undoable step.
+
+A second lookup of the same company reuses the object it already made, and
+refreshes it. The bundled example (`resources/od/examples/brreg.edn`):
+
+```clojure
+{:kind :http-json
+ :lookup {:label "Look up company (Brønnøysund)"
+          :applies-to #{:transaction/Transaction}
+          :inputs {:name  {:label "Company name" :from :transaction/text
+                           :clean ["^(?i)(vipps|varekjøp|kortkjøp|visa)\\s*\\*?\\s*"]}
+                   :orgnr {:label "Organisation number (optional, overrides the name)"}}
+          :link :transaction/counterparty}
+ :http {:url "https://data.brreg.no/enhetsregisteret/api/enheter?navn={name}&size=10"
+        :url-by {:orgnr "https://data.brreg.no/enhetsregisteret/api/enheter/{orgnr}"}
+        :allow-hosts #{"data.brreg.no"}}
+ :items [:_embedded :enheter]
+ :items-by {:orgnr []}
+ :map {:type :organisation/Organisation
+       :identity [:organisasjonsnummer]
+       :attrs {:organisation/name [:navn]
+               :organisation/orgnr [:organisasjonsnummer]
+               :organisation/city [:forretningsadresse :poststed]
+               ...}}}
+```
+
+- `{name}` in a URL is filled from that input, URL-encoded. `:url-by` picks
+  another URL (and `:items-by` another list path) when that input has a value,
+  here the exact lookup by organisation number.
+- `:link` is the reference attribute to set on the object you started from,
+  or a map from type to attribute when the action applies to several types.
+  The type needs that attribute; the action says so if it's missing.
+- A lookup needs `:map :identity`. A 404 or an empty answer means "no match",
+  not an error.
+- The action belongs to the source: changing the spec changes it, and
+  deleting the source removes it.
+
 ## Tests
 
 ```sh
@@ -164,10 +217,11 @@ src/od/source/engine.clj  spec checking, fetching, mapping, preview and import
 src/od/types.clj      Person, Note, Project, Link and their actions
 src/od/web.clj        the object browser (pages, forms, HTTP server)
 src/od/html.clj       a tiny Hiccup-style renderer
-src/od/examples.clj   sample objects
+src/od/examples.clj   sample objects and the bank example
+resources/od/examples/  example specs (bank CSV, Brønnøysund) and a sample bank export
 src/od/main.clj       command line entry point
 dev/od/dev.clj        REPL helpers
-test/od/              store, action, type-definition, source and web tests
+test/od/              store, action, type-definition, source, lookup and web tests
 ```
 
 ## Adding a type in code

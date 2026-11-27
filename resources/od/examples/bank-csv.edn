@@ -1,0 +1,10 @@
+;; A bank export (CSV with ; between columns and decimal commas).
+;; Adjust the column names in :attrs to match your bank's export.
+{:kind :csv
+ :csv {:separator ";" :encoding "UTF-8" :file "BANK_CSV_PATH"}
+ :map {:type :transaction/Transaction
+       ;; No :identity: rows are told apart by their values, so importing the
+       ;; same file twice adds nothing.
+       :attrs {:transaction/date   {:path ["Dato"] :as :date :format "dd.MM.yyyy"}
+               :transaction/text   ["Beskrivelse"]
+               :transaction/amount {:path ["Beløp"] :as :number :decimal ","}}}}

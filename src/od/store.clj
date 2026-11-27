@@ -41,12 +41,14 @@
 
 ;; ---------------------------------------------------------------- schema
 
-(def ^:private meta-types #{:meta/Type :meta/Attribute})
+(def ^:private meta-types #{:meta/Type :meta/Attribute :meta/Source})
 
 (defn- meta-datom?
-  "Does this change touch a type or attribute definition?"
+  "Does this change touch something the registry is loaded from: a type or
+  attribute definition, or a source (sources can add actions)?"
   [[_ a v _]]
   (or (#{"type" "attr"} (namespace a))
+      (#{:source/spec :source/name} a)
       (and (= a :entity/type) (contains? meta-types v))))
 
 (defn- build-db
