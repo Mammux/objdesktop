@@ -17,10 +17,14 @@ of it is generated from the type registry, so a new type or action needs no UI c
 - **Actions**: functions registered per type, or for every type. Parameters
   become a form you review before running. An action can return an object to
   open or a list of objects to show.
+- **Sources**: JSON APIs and CSV files described by a spec, also stored as
+  objects. A preview shows what an import would change before anything is
+  written; an import is one undoable step, and imported objects link back to
+  their source.
 - **Browser**: a small local web app on the JDK's built-in HTTP server. It listens on
   127.0.0.1 only, refuses cross-origin form posts, and reloads pages when the store changes.
 
-The only dependency is Datascript.
+Dependencies: Datascript, data.json and data.csv.
 
 ## Requirements
 
@@ -67,6 +71,68 @@ valid, and an attribute can't get a shape its existing values don't fit (for
 example a reference, when it already holds text). **Remove attribute** takes
 an attribute out of the type but keeps the values, and **Undo** reverses any of it.
 
+## Importing data: sources
+
+A **Source** (under *Setup* in the sidebar) is a name plus a spec, a small EDN
+map that says where records come from and how each becomes an object. The
+new-source form starts from a commented template.
+
+```clojure
+{:kind :csv                                   ; or :http-json
+ :csv {:separator ";" :encoding "UTF-8" :file "/path/to/export.csv"}
+ :map {:type :transaction/Transaction         ; a type you have defined
+       :identity [...]                         ; optional, see below
+       :attrs {:transaction/date   {:path ["Dato"] :as :date :format "dd.MM.yyyy"}
+               :transaction/text   ["Beskrivelse"]
+               :transaction/amount {:path ["Beløp"] :as :number :decimal ","}}}}
+```
+
+On a source, run **Preview import** to see what would be created or changed,
+with any problems per record, then **Import these**. Other actions: **Import
+now**, **Check spec**, **Show imported objects** and **Delete imported
+objects**. Every import is a single entry in the log, so it can be undone in
+one step.
+
+**Paths** pick values out of a record: `["Beløp"]` is a CSV column,
+`[:account :acct]` goes into nested JSON, `[:tags 0]` takes the first item of
+a list, and `[:tags :* :name]` takes the name of every item. A list maps to
+several values on a many-valued attribute.
+
+**Conversions** (`{:path [...] :as ...}`): `:number` (with `:decimal ","` for
+Norwegian amounts like `-1 289,00`), `:date` (with a `:format`), `:inst` for
+ISO timestamps, `:html` to strip markup, `:string`. `{:const x}` sets a fixed
+value. A value that doesn't convert is reported in the preview, and the rest
+of the record is still imported.
+
+**References**: `{:ref :person/Person :identity [:account :acct] :attrs {...}}`
+maps part of a record to another object, such as a post's author. These are
+deduplicated, so one author shared by many posts becomes one Person.
+
+**Identity**: `:identity [:id]` names the field that identifies a record, so a
+re-import updates objects in place. Without it, records are identified by their
+mapped values, which suits bank exports: importing the same file twice adds
+nothing. Only the attributes the spec maps are written. Your own notes, links
+and project memberships on imported objects are left alone. Each imported
+object gets `source/origin` (its Source) and `source/external-id`.
+
+**JSON APIs**:
+
+```clojure
+{:kind :http-json
+ :http {:url "https://mastodon.example/api/v1/bookmarks"
+        :allow-hosts #{"mastodon.example"}
+        :auth {:type :bearer :env "MASTODON_TOKEN"}}
+ :items []                                    ; path to the list in each response
+ :paginate {:type :link-header :max-pages 5}  ; or {:type :next-field :path [:next]}
+ :map {...}}
+```
+
+Guardrails: a source may only contact the hosts in `:allow-hosts`, over https
+(plain http only to localhost), and redirects aren't followed. Secrets are
+never in the spec: `:auth` names an environment variable (`:bearer`, or
+`{:type :header :name "X-Api-Key" :env "..."}`), which you set before starting
+the desktop. Specs are plain EDN: no reader tags, no code.
+
 ## Tests
 
 ```sh
@@ -93,13 +159,15 @@ clojure -M:repl
 src/od/registry.clj   types, attributes and actions as data
 src/od/store.clj      Datascript + transaction log, history, undo, save/open
 src/od/meta.clj       types and attributes as objects: meta/Type, meta/Attribute
+src/od/source.clj     sources as objects: meta/Source and its actions
+src/od/source/engine.clj  spec checking, fetching, mapping, preview and import
 src/od/types.clj      Person, Note, Project, Link and their actions
 src/od/web.clj        the object browser (pages, forms, HTTP server)
 src/od/html.clj       a tiny Hiccup-style renderer
 src/od/examples.clj   sample objects
 src/od/main.clj       command line entry point
 dev/od/dev.clj        REPL helpers
-test/od/              store, action, type-definition and web tests
+test/od/              store, action, type-definition, source and web tests
 ```
 
 ## Adding a type in code
@@ -151,12 +219,19 @@ Attribute kinds: `:string`, `:text`, `:url`, `:inst`, `:keyword`, `:ref`, each
 - Renaming a type changes its display name, not its key. Deleting a type
   leaves its objects in place, shown under their key.
 - Single device only: no sync or conflict handling yet.
-- The store file is plain text. Keep it somewhere encrypted before adding bank data.
+- The store file is plain text. Keep it somewhere encrypted before importing bank data.
+- Imports run when you ask; there is no schedule yet. CSV files are read from
+  a path on the computer running the desktop (no upload).
+- A re-import replaces the values of many-valued attributes it maps.
 
 ## Next steps
 
-1. Data sources as objects: a declarative spec for HTTP/JSON APIs and CSV files,
-   mapping records onto types like these, with a dry-run preview before import.
-   Bank CSV exports first, then an Enable Banking adapter.
-2. An IMAP adapter mirroring mail as read-only Person, Message and Thread objects.
-3. View specs as objects, so each type can have several views per context.
+1. Scheduled imports, and secrets from the OS keychain instead of environment
+   variables.
+2. Small transform functions in specs, run in a sandbox (SCI), for what paths
+   and conversions can't express.
+3. Drafting specs with an LLM: describe a source or point at its API docs or
+   OpenAPI file, get a spec, check it, and preview it before importing.
+4. An Enable Banking adapter (signed requests need a small auth plugin).
+5. An IMAP adapter mirroring mail as read-only Person, Message and Thread objects.
+6. View specs as objects, so each type can have several views per context.

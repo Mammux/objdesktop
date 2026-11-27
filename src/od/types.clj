@@ -3,6 +3,7 @@
   work on any object. Another namespace can add types or actions the same way."
   (:require [clojure.string :as str]
             [od.meta]
+            [od.source]
             [od.registry :as reg]
             [od.store :as store])
   (:import [java.util Date]))

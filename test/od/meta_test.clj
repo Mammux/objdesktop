@@ -129,7 +129,7 @@
     (testing "the sidebar lists the new type and the schema types"
       (let [body (:body (req "GET" "/" {}))]
         (is (str/includes? body "/type/part/Part"))
-        (is (str/includes? body "Schema"))))
+        (is (str/includes? body "Setup"))))
     (testing "create an object of the new type from its page"
       (is (str/includes? (:body (req "GET" "/type/part/Part" {})) "edit this type"))
       (is (= 303 (:status (req "POST" "/new/part/Part" {"part/name" "Teensy" "part/datasheet" ""}))))

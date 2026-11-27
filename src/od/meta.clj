@@ -18,7 +18,7 @@
   (:import [java.util UUID]))
 
 (def reserved-namespaces #{"entity" "type" "attr" "meta"})
-(def kinds [:string :text :url :ref])
+(def kinds [:string :text :url :number :inst :ref])
 
 (defn kw-str [k] (when k (subs (str k) 1)))
 
@@ -157,7 +157,8 @@
             [{:name :name :label "Name (e.g. supplier, or crm/score)" :kind :string :required true}
              {:name :kind :label "Kind" :kind :choice :default "string"
               :options [["string" "Text, one line"] ["text" "Text, several lines"]
-                        ["url" "Web address"] ["ref" "Reference to another object"]]}
+                        ["url" "Web address"] ["number" "Number"] ["inst" "Date"]
+                        ["ref" "Reference to another object"]]}
              {:name :cardinality :label "Values" :kind :choice :default "one"
               :options [["one" "One value"] ["many" "Several values"]]}
              {:name :ref-type :label "Refers to (for references)" :kind :choice :default ""

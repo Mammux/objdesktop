@@ -60,6 +60,7 @@ button.small{min-height:30px;padding:4px 10px;font-size:12px}
 .buttons{display:flex;gap:8px;justify-content:flex-end}
 .error{color:#A33A00;font-weight:600}
 ul.objects{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 14px;list-style:none}ul.objects li{padding:6px 0}
+pre.code{margin:0;font:12px/1.5 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;background:#F7F6F2;border-radius:6px;padding:8px 10px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 ")
 
@@ -89,7 +90,9 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
       (keyword? v) [:code (kw-path v)]
       (and (= kind :url) (string? v) (re-matches #"https?://\S+" v))
       [:a {:href v :target "_blank" :rel "noopener noreferrer"} v]
+      (and (= kind :text) (:code (reg/attr-def attr))) [:pre {:class "code"} (str v)]
       (= kind :text) [:div {:class "text"} (str v)]
+      (instance? java.math.BigDecimal v) (.toPlainString ^java.math.BigDecimal v)
       :else (str v))))
 
 (defn- type-label [s id] (reg/type-name (store/entity-type s id)))
@@ -119,7 +122,7 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
              [:li [:a {:href (type-url type)}
                    [:span name] [:span {:class "count"} (count (store/ids-of-type s type))]]])
        [:li [:a {:href (str (type-url :meta/Type) "#new") :class "add"} [:span "+ New type"]]]]
-      [:h2 {:class "gap"} "Schema"]
+      [:h2 {:class "gap"} "Setup"]
       [:ul (for [{:keys [type name]} (filter :meta? (reg/types))]
              [:li [:a {:href (type-url type)}
                    [:span name] [:span {:class "count"} (count (store/ids-of-type s type))]]])]]
@@ -209,7 +212,7 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
 (defn type-page
   ([s type] (type-page s type nil nil))
   ([s type error values]
-  (let [{:keys [name list-attrs no-create? dynamic id description]} (reg/type-def type)
+  (let [{:keys [name list-attrs no-create? dynamic id description create-defaults]} (reg/type-def type)
         ids (sort-by #(str/lower-case (store/label s %)) (store/ids-of-type s type))]
     (layout s name
             [:div {:class "head"} [:h1 name] [:span {:class "chip"} (kw-path type)]]
@@ -237,7 +240,7 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                 (for [{:keys [attr kind]} (sort-by #(not (some #{(:attr %)} (:label-attrs (reg/type-def type))))
                                                    (reg/creatable-attrs type))]
                   (field s {:name attr :label (clojure.core/name attr) :kind kind
-                            :default (get values (kw-path attr))}))
+                            :default (if values (get values (kw-path attr)) (get create-defaults attr))}))
                 [:div {:class "buttons"} [:button {:type "submit" :class "primary"} "Create"]]]))))))
 
 (defn entity-page [s id]
@@ -261,10 +264,12 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
               [:h2 "Referenced by"]
               (if (seq refd)
                 [:ul {:class "objects"}
-                 (for [{:keys [from via]} refd]
+                 (for [{:keys [from via]} (take 50 refd)]
                    [:li [:a {:href (entity-url from)} (store/label s from)]
                     [:span {:class "muted"} (str " · " (type-label s from) " via ")]
-                    [:code (kw-path via)]])]
+                    [:code (kw-path via)]])
+                 (when (> (count refd) 50)
+                   [:li {:class "muted"} (str "… and " (- (count refd) 50) " more.")])]
                 [:p {:class "muted"} "Nothing points here yet."])
               [:h2 "History"]
               [:div {:class "scroll"}
@@ -277,7 +282,10 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                     [:td {:class "nowrap"} (fmt-date (:instant entry))]
                     [:td (if added "+" "−")]
                     [:td [:code (kw-path attr)]]
-                    [:td (display-attr s attr (store/history-value s attr value))]])]]]]
+                    [:td (let [v (store/history-value s attr value)]
+                           (if (and (string? v) (> (count v) 160))
+                             (str (subs v 0 160) "…")
+                             (display-attr s attr v)))]])]]]]
              [:aside {:class "actions" :aria-label "Actions"}
               [:h2 "Actions"]
               (for [a (available-actions s id)]
@@ -360,6 +368,17 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
         (cond
           (:error outcome) (refuse (:error outcome))
           (and (string? result) (store/exists? s result)) (redirect (entity-url result))
+          (and (map? result) (:view result))
+          (ok (layout s (:label action)
+                      [:p [:a {:href (entity-url id)} (str "← " (store/label s id))]]
+                      [:h1 (:label action)]
+                      (:view result)
+                      (when-let [{nxt :action :keys [label params]} (:next result)]
+                        [:form {:method "post" :action (action-url id nxt)}
+                         (for [[k v] params] [:input {:type "hidden" :name (kw-path k) :value v}])
+                         [:div {:class "buttons" :style "justify-content:flex-start;margin-top:16px"}
+                          [:a {:href (entity-url id) :class "button"} "Cancel"]
+                          [:button {:type "submit" :class "primary"} label]]])))
           (sequential? result) (ok (layout s (:label action)
                                            [:p [:a {:href (entity-url id)} (str "← " (store/label s id))]]
                                            [:h1 (:label action)]
