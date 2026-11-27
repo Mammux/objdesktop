@@ -1,0 +1,16 @@
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.3"}
+        datascript/datascript {:mvn/version "1.8.1"}}
+ :aliases
+ {;; clojure -M:run            start the object browser on http://localhost:8080
+  ;; clojure -M:run --sample   ...and fill an empty store with sample objects
+  :run {:main-opts ["-m" "od.main"]}
+
+  ;; clojure -X:test
+  :test {:extra-paths ["test"]
+         :extra-deps {io.github.cognitect-labs/test-runner
+                      {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+         :exec-fn cognitect.test-runner.api/test}
+
+  ;; clojure -M:repl   then (require '[od.dev :refer :all])
+  :repl {:extra-paths ["dev"]}}}
