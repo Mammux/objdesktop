@@ -34,6 +34,7 @@ code,.mono{font-family:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;fo
 .side h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 8px 6px}
 .side ul{list-style:none;margin:0;padding:0}.side li a{display:flex;justify-content:space-between;padding:6px 8px;border-radius:6px;color:var(--ink)}
 .side li a:hover{background:#E9E7E1;text-decoration:none}.count{color:var(--muted)}
+.side h2.gap{margin-top:22px}.side a.add{color:var(--accent)}
 main{flex:999 1 560px;min-width:0;padding:24px 28px;max-width:1200px}
 h1{font-size:24px;font-weight:600;margin:4px 0 12px}h2{font-size:15px;margin:28px 0 10px}h3{font-size:12px;color:var(--muted);font-weight:500;margin:16px 0 6px;font-family:ui-monospace,Menlo,monospace}
 .muted{color:var(--muted)}.head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -114,7 +115,12 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
     [:div {:class "wrap"}
      [:nav {:class "side" :aria-label "Types"}
       [:h2 "Types"]
-      [:ul (for [{:keys [type name]} (reg/types)]
+      [:ul (for [{:keys [type name]} (remove :meta? (reg/types))]
+             [:li [:a {:href (type-url type)}
+                   [:span name] [:span {:class "count"} (count (store/ids-of-type s type))]]])
+       [:li [:a {:href (str (type-url :meta/Type) "#new") :class "add"} [:span "+ New type"]]]]
+      [:h2 {:class "gap"} "Schema"]
+      [:ul (for [{:keys [type name]} (filter :meta? (reg/types))]
              [:li [:a {:href (type-url type)}
                    [:span name] [:span {:class "count"} (count (store/ids-of-type s type))]]])]]
      [:main body]]
@@ -140,11 +146,17 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
      (case kind
        :text [:textarea {:id id :name n :rows 6 :required required} (or default "")]
        :choice [:select {:id id :name n :required required}
-                (for [o options] [:option {:value o :selected (= o default)} o])]
+                (for [o options
+                      :let [[v text] (if (vector? o) o [o o])]]
+                  [:option {:value v :selected (= v default)} text])]
        :ref [:select {:id id :name n :required required}
              [:option {:value ""} "Choose…"]
-             (for [rid (sort-by #(store/label s %) (store/ids-of-type s ref-type))]
-               [:option {:value rid :selected (= rid default)} (store/label s rid)])]
+             (for [rid (sort-by #(str/lower-case (store/label s %))
+                                (if ref-type
+                                  (store/ids-of-type s ref-type)
+                                  (remove #(:meta? (reg/type-def (store/entity-type s %))) (store/all-ids s))))]
+               [:option {:value rid :selected (= rid default)}
+                (if ref-type (store/label s rid) (str (store/label s rid) " · " (type-label s rid)))])]
        [:input {:id id :name n :type (if (= kind :url) "url" "text")
                 :value (or default "") :required required}])]))
 
@@ -174,23 +186,39 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
 
 ;; ---------------------------------------------------------------- pages
 
+(defn available-actions
+  "Actions for an object's type whose :available? check (if any) passes."
+  [s id]
+  (filter (fn [{:keys [available?]}] (or (nil? available?) (available? s id)))
+          (reg/actions-for (store/entity-type s id))))
+
 (defn home-page [s]
   (layout s "Home"
           [:h1 "Your objects"]
           [:div {:class "cards"}
-           (for [{:keys [type name]} (reg/types)]
+           (for [{:keys [type name]} (remove :meta? (reg/types))]
              [:a {:class "card" :href (type-url type)}
               [:strong name]
-              [:span {:class "muted"} (n-objects (count (store/ids-of-type s type)))]])]
+              [:span {:class "muted"} (n-objects (count (store/ids-of-type s type)))]])
+           [:a {:class "card" :href (str (type-url :meta/Type) "#new")}
+            [:strong "+ New type"]
+            [:span {:class "muted"} "Define your own kind of object"]]]
           [:h2 "Recent changes"]
           (log-table (take 10 (rseq (store/log s))))))
 
-(defn type-page [s type]
-  (let [{:keys [name list-attrs]} (reg/type-def type)
+(defn type-page
+  ([s type] (type-page s type nil nil))
+  ([s type error values]
+  (let [{:keys [name list-attrs no-create? dynamic id description]} (reg/type-def type)
         ids (sort-by #(str/lower-case (store/label s %)) (store/ids-of-type s type))]
     (layout s name
             [:div {:class "head"} [:h1 name] [:span {:class "chip"} (kw-path type)]]
-            [:p {:class "muted"} (n-objects (count ids))]
+            (when description [:p {:class "text"} description])
+            [:p {:class "muted"}
+             (n-objects (count ids)) " · "
+             (if dynamic
+               (list "defined in the store · " [:a {:href (entity-url id)} "edit this type"])
+               "built in")]
             (if (seq ids)
               [:div {:class "scroll"}
                [:table
@@ -201,11 +229,16 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                     (for [a list-attrs]
                       [:td (interpose ", " (map #(display-attr s a %) (store/values s id a)))])])]]]
               [:p "None yet."])
-            [:h2 (str "New " name)]
-            [:form {:method "post" :action (str "/new/" (kw-path type)) :class "form"}
-             (for [{:keys [attr kind]} (reg/creatable-attrs type)]
-               (field s {:name attr :label (clojure.core/name attr) :kind kind}))
-             [:div {:class "buttons"} [:button {:type "submit" :class "primary"} "Create"]]])))
+            (when-not no-create?
+              (list
+               [:h2 {:id "new"} (str "New " name)]
+               (when error [:p {:class "error" :role "alert"} error])
+               [:form {:method "post" :action (str "/new/" (kw-path type)) :class "form"}
+                (for [{:keys [attr kind]} (sort-by #(not (some #{(:attr %)} (:label-attrs (reg/type-def type))))
+                                                   (reg/creatable-attrs type))]
+                  (field s {:name attr :label (clojure.core/name attr) :kind kind
+                            :default (get values (kw-path attr))}))
+                [:div {:class "buttons"} [:button {:type "submit" :class "primary"} "Create"]]]))))))
 
 (defn entity-page [s id]
   (let [type (store/entity-type s id)
@@ -247,7 +280,7 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                     [:td (display-attr s attr (store/history-value s attr value))]])]]]]
              [:aside {:class "actions" :aria-label "Actions"}
               [:h2 "Actions"]
-              (for [a (reg/actions-for type)]
+              (for [a (available-actions s id)]
                 [:a {:class (if (= :any (:applies-to a)) "action generic" "action")
                      :href (action-url id (:id a))}
                  (:label a)])]])))
@@ -307,15 +340,25 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
 (defn- form->params [form]
   (into {} (for [[k v] form] [(keyword k) v])))
 
+(defn- refusal
+  "The message of a user-facing refusal, or nil."
+  [e]
+  (when (and (instance? clojure.lang.ExceptionInfo e) (reg/user-error? e)) (ex-message e)))
+
 (defn- run-action [s id action form]
   (let [params (form->params form)
         declared (action-params s id action)
-        missing (seq (for [p declared :when (and (:required p) (str/blank? (get params (:name p))))] (:label p)))]
+        missing (seq (for [p declared :when (and (:required p) (str/blank? (get params (:name p))))] (:label p)))
+        refuse (fn [msg] (assoc (ok (action-page s id action msg params)) :status 400))]
     (if missing
-      (assoc (ok (action-page s id action (str "Please fill in: " (str/join ", " missing)) params)) :status 400)
+      (refuse (str "Please fill in: " (str/join ", " missing)))
       (let [type (store/entity-type s id)
-            result ((:run action) s id params)]
+            outcome (try {:result ((:run action) s id params)}
+                         (catch Exception e
+                           (if-let [msg (refusal e)] {:error msg} (throw e))))
+            result (:result outcome)]
         (cond
+          (:error outcome) (refuse (:error outcome))
           (and (string? result) (store/exists? s result)) (redirect (entity-url result))
           (sequential? result) (ok (layout s (:label action)
                                            [:p [:a {:href (entity-url id)} (str "← " (store/label s id))]]
@@ -329,7 +372,12 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                              :let [v (str/trim (get form (kw-path attr) ""))]
                              :when (seq v)]
                          [attr v]))]
-    (redirect (entity-url (store/create! s type attrs)))))
+    (try
+      (redirect (entity-url (store/create! s type attrs)))
+      (catch Exception e
+        (if-let [msg (refusal e)]
+          (assoc (ok (type-page s type msg form)) :status 400)
+          (throw e))))))
 
 (defn- entry-by-tx [s n]
   (let [log (store/log s) i (dec n)]
@@ -360,7 +408,7 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
          (let [action (reg/action (keyword a))]
            (cond
              (not (store/exists? s id)) (not-found s "That object doesn't exist any more.")
-             (not (some #(= (:id action) (:id %)) (reg/actions-for (store/entity-type s id))))
+             (not (some #(= (:id action) (:id %)) (available-actions s id)))
              (not-found s "That action isn't available here.")
              get? (ok (action-page s id action))
              post? (run-action s id action form))))

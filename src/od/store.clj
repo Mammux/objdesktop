@@ -1,8 +1,9 @@
 (ns od.store
   "The object store. Datascript holds the current facts; next to it we keep
   our own log of every transaction (its datoms, when, and why), which gives
-  history, undo, and a simple file format: the store file is the log, and
-  opening it replays the log."
+  history, undo, and a simple file format: the store file is the log.
+  Types and attributes can themselves be objects in the store (see od.meta);
+  the schema follows them."
   (:refer-clojure :exclude [ref])
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -14,9 +15,11 @@
 (defrecord Ref [id])
 
 (defn create
-  "A new, empty store. With a file, every transaction is saved to it."
+  "A new, empty store. With a file, every transaction is saved to it.
+  Clears the registry's store layer: there is one open store per process."
   ([] (create nil))
   ([file]
+   (reg/clear-dynamic!)
    {:conn (d/create-conn (reg/datascript-schema))
     :log (atom [])
     :file file
@@ -36,6 +39,31 @@
 
 (defn exists? [store id] (some? (eid store id)))
 
+;; ---------------------------------------------------------------- schema
+
+(def ^:private meta-types #{:meta/Type :meta/Attribute})
+
+(defn- meta-datom?
+  "Does this change touch a type or attribute definition?"
+  [[_ a v _]]
+  (or (#{"type" "attr"} (namespace a))
+      (and (= a :entity/type) (contains? meta-types v))))
+
+(defn- build-db
+  "A db from datoms with the current schema. max-eid never goes down, so ids
+  of deleted objects are not reused and the log's history stays unambiguous."
+  [datoms max-eid]
+  (let [db (d/init-db datoms (reg/datascript-schema))]
+    (cond-> db (> max-eid (:max-eid db)) (assoc :max-eid max-eid))))
+
+(defn- refresh-schema!
+  "Reload the type definitions from the store and rebuild the db with the
+  schema they imply."
+  [store]
+  (let [db (db store)]
+    (reg/load-dynamic! db)
+    (d/reset-conn! (:conn store) (build-db (d/datoms db :eavt) (:max-eid db)))))
+
 ;; ---------------------------------------------------------------- persistence
 
 (defn save! [store file]
@@ -49,30 +77,51 @@
                                         StandardCopyOption/ATOMIC_MOVE]))
     file))
 
-(defn- datoms->ops [datoms]
-  (vec (for [[e a v added] datoms] [(if added :db/add :db/retract) e a v])))
+(defn- fold-log
+  "The datoms that are true after applying every entry in order."
+  [entries]
+  (let [m (reduce (fn [m {:keys [tx datoms]}]
+                    (reduce (fn [m [e a v added]]
+                              (if added (assoc m [e a v] tx) (dissoc m [e a v])))
+                            m datoms))
+                  {} entries)]
+    (for [[[e a v] tx] m] (d/datom e a v (+ d/tx0 tx)))))
 
 (defn open
-  "Open the store saved in file, or a new one there if it doesn't exist yet."
+  "Open the store saved in file, or a new one there if it doesn't exist yet.
+  The log is folded into its final facts; type definitions among them are
+  loaded first, so the schema is right before the db is built."
   [file]
   (let [store (create file)
         f (io/file file)]
     (when (.exists f)
-      (let [entries (edn/read-string (slurp f))]
-        (doseq [{:keys [datoms]} entries]
-          (d/transact! (:conn store) (datoms->ops datoms)))
-        (reset! (:log store) (vec entries))))
+      (let [entries (vec (edn/read-string (slurp f)))
+            datoms (fold-log entries)
+            max-eid (reduce max 0 (for [{ds :datoms} entries [e] ds] e))]
+        (reg/load-dynamic! (d/init-db datoms (reg/datascript-schema)))
+        (d/reset-conn! (:conn store) (build-db datoms max-eid))
+        (reset! (:log store) entries)))
     store))
 
 ;; ---------------------------------------------------------------- writing
 
 (defn transact!
   "Commit tx-data with a human description. Returns the log entry, or nil if
-  nothing changed."
+  nothing changed. A change to type definitions rebuilds the schema; if the
+  existing data doesn't fit the new schema, nothing is committed."
   [store description tx-data]
   (locking (:lock store)
-    (let [report (d/transact! (:conn store) tx-data)
+    (let [snapshot (reg/dynamic-snapshot)
+          report (d/transact! (:conn store) tx-data)
           datoms (mapv (fn [dt] [(:e dt) (:a dt) (:v dt) (:added dt)]) (:tx-data report))]
+      (when (some meta-datom? datoms)
+        (try
+          (refresh-schema! store)
+          (catch Exception e
+            (reg/restore-dynamic! snapshot)
+            (d/reset-conn! (:conn store) (:db-before report))
+            (throw (reg/user-error (str "That change to the types doesn't fit the existing data: "
+                                        (ex-message e)))))))
       (when (seq datoms)
         (let [entry {:tx (inc (version store))
                      :instant (Date.)
@@ -168,10 +217,15 @@
     (mapv (fn [dt] (:entity/id (d/entity db (:e dt))))
           (d/datoms db :avet :entity/type type))))
 
+(defn- label-string [v]
+  (cond (nil? v) nil
+        (keyword? v) (subs (str v) 1)
+        :else (str v)))
+
 (defn label [store id]
   (let [type (entity-type store id)]
-    (or (value store id :entity/label)
-        (some #(value store id %) (:label-attrs (reg/type-def type)))
+    (or (label-string (value store id :entity/label))
+        (some #(label-string (value store id %)) (:label-attrs (reg/type-def type)))
         (str (reg/type-name type) " " (subs id 0 (min 8 (count id)))))))
 
 (defn referenced-by

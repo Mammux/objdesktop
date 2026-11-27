@@ -90,7 +90,7 @@
         note (first (filter #(= "Key matrix findings" (store/label s %)) (store/ids-of-type s :note/Note)))
         project (first (filter #(= "TDV 2200 USB adapter" (store/label s %)) (store/ids-of-type s :project/Project)))]
     (testing "actions are found for a type, including the generic ones"
-      (is (= #{:note/extract-links :entity/edit :entity/add-to-project :entity/delete}
+      (is (= #{:note/extract-links :entity/edit :entity/add-to-project :entity/delete :entity/link}
              (set (map :id (reg/actions-for :note/Note))))))
     (testing "extract links creates Link objects pointing back at the note, once"
       (let [links (run-action s note :note/extract-links {})]
