@@ -71,9 +71,10 @@
 
 (defn- file-params [s id]
   (let [spec (try (spec-of s id) (catch Exception _ nil))]
-    (if (= :csv (:kind spec))
-      [{:name :file :label "CSV file on this computer" :kind :string :required true
-        :default (get-in spec [:csv :file])}]
+    (if (engine/file-kind? spec)
+      [{:name :file :label (str (if (= :xml (:kind spec)) "XML" "CSV") " file on this computer")
+        :kind :string :required true
+        :default (get-in spec [(:kind spec) :file])}]
       [])))
 
 (defn- fmt [v s]

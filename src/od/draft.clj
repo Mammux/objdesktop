@@ -64,7 +64,7 @@
     (let [bytes (let [all (Files/readAllBytes (.toPath f))] (java.util.Arrays/copyOf all (min (alength all) 20000)))
           utf8 (String. bytes StandardCharsets/UTF_8)
           text (if (str/includes? utf8 "�") (String. bytes StandardCharsets/ISO_8859_1) utf8)]
-      (str/join "\n" (take 20 (str/split-lines text))))))
+      (truncate (str/join "\n" (take 20 (str/split-lines text))) max-sample-chars))))
 
 (defn describe-types
   "The user's types, as plain text for the prompt."
@@ -109,7 +109,7 @@
        (when-not (str/blank? sample)
          (str "\n\nA sample of the data:\n" (llm/untrusted "sample pasted by the user" (truncate sample max-sample-chars))))
        (when-not (str/blank? file)
-         (str "\n\nThe CSV file is at " (str/trim file) ". Its first lines:\n"
+         (str "\n\nThe file is at " (str/trim file) ". Its beginning:\n"
               (llm/untrusted (str/trim file) (file-head file))))))
 
 ;; ---------------------------------------------------------------- reading and checking a draft
@@ -163,9 +163,9 @@
                           (if (reg/user-error? e) {:problems [(ex-message e)]} (throw e))))
             d (:draft result)
             d (cond-> d
-                (and d (= :csv (get-in d [:spec :kind])) (not (str/blank? (:file inputs)))
-                     (str/blank? (get-in d [:spec :csv :file])))
-                (assoc-in [:spec :csv :file] (str/trim (:file inputs))))
+                (and d (engine/file-kind? (:spec d)) (not (str/blank? (:file inputs)))
+                     (str/blank? (get-in d [:spec (get-in d [:spec :kind]) :file])))
+                (assoc-in [:spec (get-in d [:spec :kind]) :file] (str/trim (:file inputs))))
             problems (or (:problems result) (draft-problems s d))]
         (if (and (seq problems) (< rounds 2))
           (recur (conj messages
@@ -222,7 +222,7 @@
   :params [{:name :description :label "What should this source bring in?" :kind :text :required true}
            {:name :docs-url :label "Link to API documentation (optional)" :kind :url}
            {:name :sample :label "A few records, pasted (optional)" :kind :text}
-           {:name :file :label "Or a CSV file on this computer to sample (optional)" :kind :string}]
+           {:name :file :label "Or a CSV or XML file on this computer to sample (optional)" :kind :string}]
   :run (fn [s id params]
          (let [result (draft s params)]
            (cond-> {:view (draft-view result)}

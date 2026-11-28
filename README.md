@@ -17,7 +17,8 @@ of it is generated from the type registry, so a new type or action needs no UI c
 - **Actions**: functions registered per type, or for every type. Parameters
   become a form you review before running. An action can return an object to
   open or a list of objects to show.
-- **Sources**: JSON APIs and CSV files described by a spec, also stored as
+- **Sources**: JSON and XML APIs (including RSS and Atom feeds), and CSV and
+  XML files, described by a spec, also stored as
   objects. A preview shows what an import would change before anything is
   written; an import is one undoable step, and imported objects link back to
   their source. A **lookup source** fetches on demand instead: it adds an
@@ -30,7 +31,7 @@ of it is generated from the type registry, so a new type or action needs no UI c
 - **Browser**: a small local web app on the JDK's built-in HTTP server. It listens on
   127.0.0.1 only, refuses cross-origin form posts, and reloads pages when the store changes.
 
-Dependencies: Datascript, data.json and data.csv. Drafting specs with Claude
+Dependencies: Datascript, data.json and data.csv (XML uses the JDK's parser). Drafting specs with Claude
 also needs an Anthropic API key (below).
 
 ## Requirements
@@ -126,6 +127,34 @@ mapped values, which suits bank exports: importing the same file twice adds
 nothing. Only the attributes the spec maps are written. Your own notes, links
 and project memberships on imported objects are left alone. Each imported
 object gets `source/origin` (its Source) and `source/external-id`.
+
+**XML**: `:kind :http-xml` works like `:http-json` (same `:http` options,
+pagination, auth and lookups), and `:kind :xml` reads a local file:
+`:xml {:file "/path/export.xml" :encoding "UTF-8"}`. `:items` is required and
+starts at the root element. XML is read into maps so the same paths work:
+an element with only text is that text, attributes are `"@name"` keys, text
+beside attributes is `"#text"`, repeated elements are lists, and prefixed
+names are kept as written. An RSS feed:
+
+```clojure
+{:kind :http-xml
+ :http {:url "https://blog.example/feed.xml" :allow-hosts #{"blog.example"}}
+ :items [:rss :channel :item]
+ :map {:type :article/Article
+       :identity [:guid "#text"]
+       :attrs {:article/title [:title]
+               :article/url [:link]
+               :article/published {:path [:pubDate] :as :inst}   ; RFC 1123 dates work
+               :article/author ["dc:creator"]
+               :article/tag [:category :*]
+               :article/summary {:path [:description] :as :html}}}}
+```
+
+For Atom, `[:feed :entry]` with `[:link :* "@href"]`. `:*` walks a list, or a
+single element where there's only one. The parser never reads anything
+outside the document: no external entities or DTDs, and entity expansion is
+limited. Files over 100 MB aren't read yet (a very large export, like Apple
+Health, needs streaming).
 
 **JSON APIs**:
 
@@ -256,6 +285,7 @@ src/od/store.clj      Datascript + transaction log, history, undo, save/open
 src/od/meta.clj       types and attributes as objects: meta/Type, meta/Attribute
 src/od/source.clj     sources as objects: meta/Source and its actions
 src/od/source/engine.clj  spec checking, fetching, mapping, preview and import
+src/od/source/xml.clj     safe XML reading into path-friendly data
 src/od/llm.clj        a small client for Anthropic's Messages API
 src/od/draft.clj      Draft spec with Claude: prompt, checks, review, accept
 src/od/types.clj      Person, Note, Project, Link and their actions
@@ -266,7 +296,7 @@ resources/od/examples/  example specs (bank CSV, Brønnøysund) and a sample ban
 resources/od/spec-guide.md  the spec reference given to Claude when drafting
 src/od/main.clj       command line entry point
 dev/od/dev.clj        REPL helpers
-test/od/              store, action, type-definition, source, lookup, drafting and web tests
+test/od/              store, action, type-definition, source, lookup, drafting, XML and web tests
 ```
 
 ## Adding a type in code

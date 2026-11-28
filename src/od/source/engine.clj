@@ -17,6 +17,7 @@
             [clojure.string :as str]
             [datascript.core :as d]
             [od.registry :as reg]
+            [od.source.xml :as xml]
             [od.store :as store])
   (:import [java.net URI]
            [java.net.http HttpClient HttpClient$Redirect HttpRequest HttpResponse$BodyHandlers]
@@ -70,7 +71,7 @@
   (let [{:keys [applies-to inputs link]} lookup
         input-keys (set (keys inputs))]
     (cond-> []
-      (not= kind :http-json) (conj "A :lookup source must be :kind :http-json.")
+      (not (#{:http-json :http-xml} kind)) (conj "A :lookup source must be :kind :http-json or :http-xml.")
       (not (and (coll? applies-to) (seq applies-to))) (conj ":lookup :applies-to should list the types that get the action.")
       (coll? applies-to) (into (for [t applies-to :when (not (reg/type-def t))]
                                  (str ":lookup :applies-to " (pr-str t) " is not a known type.")))
@@ -86,10 +87,12 @@
   "A list of problems with a spec, empty when it's fine."
   [{:keys [kind http csv map] :as spec}]
   (let [errors (cond-> []
-                 (not (#{:http-json :csv} kind)) (conj ":kind should be :http-json or :csv.")
+                 (not (#{:http-json :http-xml :csv :xml} kind)) (conj ":kind should be :http-json, :http-xml, :csv or :xml.")
+                 (and (#{:http-xml :xml} kind) (not (vector? (:items spec))))
+                 (conj ":items should be the path to the repeated element, like [:rss :channel :item].")
                  (not (map? map)) (conj ":map is missing.")
-                 (and (= kind :http-json) (not (string? (:url http)))) (conj ":http :url is missing.")
-                 (and (= kind :http-json) (empty? (:allow-hosts http)))
+                 (and (#{:http-json :http-xml} kind) (not (string? (:url http)))) (conj ":http :url is missing.")
+                 (and (#{:http-json :http-xml} kind) (empty? (:allow-hosts http)))
                  (conj ":http :allow-hosts should list the hosts this source may contact.")
                  (and (= kind :csv) (some? (:separator csv)) (not= 1 (count (str (:separator csv)))))
                  (conj ":csv :separator should be one character, like \";\"."))]
@@ -170,7 +173,8 @@
     (cond
       (empty? path) x
       (nil? x) nil
-      (#{:* "*"} k) (when (sequential? x) (vec (remove nil? (map #(get-path % more) x))))
+      (#{:* "*"} k) (let [xs (if (sequential? x) x [x])]
+                      (vec (remove nil? (map #(get-path % more) xs))))
       (int? k) (recur (when (sequential? x) (nth x k nil)) more)
       :else (recur (get x (if (keyword? k) (name k) k)) more))))
 
@@ -183,16 +187,37 @@
                    (when (str/blank? (str v)) (refuse (str "Please fill in " k ".")))
                    (str/replace (java.net.URLEncoder/encode (str/trim (str v)) "UTF-8") "+" "%20")))))
 
+(def ^:private xml-accept
+  "application/xml, text/xml, application/rss+xml, application/atom+xml;q=0.9, */*;q=0.5")
+
+(defn- xml-kind? [spec] (#{:http-xml :xml} (:kind spec)))
+
+(defn parse-xml [text]
+  (try (xml/parse text)
+       (catch Exception e (refuse (str "The XML can't be read: " (ex-message e))))))
+
+(defn- as-list
+  "The records at the :items path. XML gives a single element where there is
+  only one, so a map counts as a list of one."
+  [batch xml? lookup? items]
+  (cond (sequential? batch) batch
+        (and (map? batch) (or xml? lookup?)) [batch]
+        (and (string? batch) xml?) [batch]
+        (and (nil? batch) (or xml? lookup?)) []
+        :else (refuse (str ":items " (pr-str items) " doesn't point at a list in the response."))))
+
 (defn fetch-json
-  "Records from a JSON API, following pagination. Returns {:items [...] :pages n}.
+  "Records from a JSON or XML API (by the spec's :kind), following
+  pagination. Returns {:items [...] :pages n}.
   opts: :url and :items override the spec's; :lookup? treats 404 and a missing
   list as no results instead of an error."
   ([spec] (fetch-json spec {}))
   ([{:keys [http paginate] :as spec} {:keys [lookup?] :as opts}]
    (let [{:keys [allow-hosts headers auth]} http
+         xml? (xml-kind? spec)
          url (or (:url opts) (:url http))
          items (or (:items opts) (:items spec) [])
-         headers (merge {"Accept" "application/json"} headers (auth-headers auth))
+         headers (merge {"Accept" (if xml? xml-accept "application/json")} headers (auth-headers auth))
          max-pages (or (:max-pages paginate) (if lookup? 1 20))]
      (loop [url url pages 0 acc []]
        (let [uri (allowed-url! url allow-hosts)
@@ -202,12 +227,10 @@
            (do
              (when-not (<= 200 status 299)
                (refuse (str "The server answered " status " for " url)))
-             (let [data (try (json/read-str body) (catch Exception e (refuse (str "The response isn't JSON: " (ex-message e)))))
-                   batch (get-path data items)
-                   batch (cond (sequential? batch) batch
-                               (and (map? batch) lookup?) [batch]
-                               (and (nil? batch) lookup?) []
-                               :else (refuse (str ":items " (pr-str items) " doesn't point at a list in the response.")))
+             (let [data (if xml?
+                          (parse-xml body)
+                          (try (json/read-str body) (catch Exception e (refuse (str "The response isn't JSON: " (ex-message e))))))
+                   batch (as-list (get-path data items) xml? lookup? items)
                    acc (into acc batch)
                    pages (inc pages)
                    next-url (case (:type paginate)
@@ -240,12 +263,33 @@
           header (map str/trim header)]
       {:items (mapv #(zipmap header (map str/trim %)) rows) :pages 1})))
 
+(def max-xml-file-bytes (* 100 1024 1024))
+
+(defn read-xml-file
+  "Records from a local XML file, at the spec's :items path."
+  [{:keys [xml items]} file]
+  (let [f (io/file (str/trim (or file "")))]
+    (when-not (.isFile f) (refuse (str "No such file: " file)))
+    (when (> (.length f) max-xml-file-bytes)
+      (refuse (str "The file is larger than " (quot max-xml-file-bytes (* 1024 1024)) " MB, which XML sources don't read yet.")))
+    (let [data (parse-xml (slurp f :encoding (or (:encoding xml) "UTF-8")))]
+      {:items (vec (as-list (get-path data (or items [])) true false items)) :pages 1})))
+
+(defn file-kind? [spec] (#{:csv :xml} (:kind spec)))
+
+(defn spec-file
+  "The file a file source reads: the one given at run time, or the spec's."
+  [spec file]
+  (or (not-empty (str/trim (str file)))
+      (get-in spec [(:kind spec) :file])))
+
 (defn fetch
-  "Records for a spec. CSV sources take a file path."
+  "Records for a spec. CSV and XML file sources take a file path."
   [spec file]
   (case (:kind spec)
-    :http-json (fetch-json spec)
-    :csv (read-csv spec (or (not-empty file) (get-in spec [:csv :file])))))
+    (:http-json :http-xml) (fetch-json spec)
+    :csv (read-csv spec (spec-file spec file))
+    :xml (read-xml-file spec (spec-file spec file))))
 
 ;; ---------------------------------------------------------------- mapping
 
@@ -263,7 +307,9 @@
               [#(Date/from (Instant/parse %))
                #(Date/from (.toInstant (OffsetDateTime/parse %)))
                #(Date/from (.toInstant (.atZone (LocalDateTime/parse %) (ZoneId/systemDefault))))
-               #(Date/from (.toInstant (.atStartOfDay (LocalDate/parse %) (ZoneId/systemDefault))))])
+               #(Date/from (.toInstant (.atStartOfDay (LocalDate/parse %) (ZoneId/systemDefault))))
+               ;; RSS: Fri, 27 Nov 2026 10:00:00 GMT (also +0100 offsets)
+               #(Date/from (.toInstant (java.time.ZonedDateTime/parse % DateTimeFormatter/RFC_1123_DATE_TIME)))])
         (throw (ex-info (str "not a date: " s) {})))))
 
 (defn- parse-date [s fmt]

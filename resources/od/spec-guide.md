@@ -15,6 +15,23 @@ A spec is one EDN map. Plain EDN only: no reader tags, no code, no regex literal
   `:paginate` is `{:type :link-header}` (Link header with rel="next"), `{:type :next-field :path [...]}`
   (a field holding the next URL), or absent. `:max-pages` limits it (default 20).
 
+- `:kind :http-xml` is the same as `:http-json` for XML (RSS, Atom, XML APIs). `:items` is required.
+- `:kind :xml` reads a local XML file: `:xml {:file "/path/file.xml" :encoding "UTF-8"}`. `:items` is required.
+
+## XML as data
+
+XML is read into maps so the same paths work:
+
+- the root element is the first path step: `[:rss :channel :item]`, `[:feed :entry]`
+- an element with only text is that text (CDATA included)
+- attributes are `"@name"` keys: `[:link "@href"]`, `[:enclosure "@url"]`
+- text next to attributes or child elements is `"#text"`: `[:title "#text"]`
+- an element that occurs more than once is a list; `:*` walks a list or a single element:
+  `[:category :*]`, `[:link :* "@href"]`
+- prefixed names are kept as written, as strings: `["dc:creator"]`, `["media:content" "@url"]`
+
+`:items` points at the repeated element; one element alone still counts as one record.
+
 ## Mapping
 
 ```
