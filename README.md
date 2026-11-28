@@ -53,8 +53,9 @@ clojure -M:run --sample
 
 Then open http://localhost:8080. `--sample` fills an empty store with a few
 objects to explore, plus a bank example: Transaction and Organisation types,
-a bank CSV source with a sample export, and a Brønnøysund lookup source.
-Leave it out to start empty. The store is saved to
+a bank CSV source with a sample export, and a Brønnøysund lookup source; a
+small family; and a weather source for Bergen from MET Norway (read their
+terms first, see below). Leave it out to start empty. The store is saved to
 `~/.object-desktop/store.edn`. Other options: `--file PATH`, `--port N`.
 
 Things to try:
@@ -304,6 +305,55 @@ fit. Then use **Preview import** as usual.
 - Settings: `OD_CLAUDE_MODEL` (default `claude-sonnet-5-5`), and
   `OD_ANTHROPIC_URL` to use another endpoint.
 
+## How Object Desktop talks to web services
+
+All requests go through one HTTP layer (`src/od/http.clj`), which follows the
+terms of MET Norway's api.met.no and is polite to every other service too:
+
+- **Identifies itself**: `User-Agent: ObjectDesktop/<version>
+  (+https://github.com/Mammux/objdesktop)`. Set `OD_CONTACT` to add your own
+  email address. Specs can't replace it.
+- **Caches answers** (in `http-cache/` next to the store file): nothing is
+  fetched again before its `Expires` or `Cache-Control: max-age` time, and
+  after that the request is conditional (`If-Modified-Since`,
+  `If-None-Match`), so unchanged data isn't downloaded again. Answers to
+  requests that carry an API key stay in memory only, never on disk.
+- **Paces itself**: at most one request every 100 ms per host. After a 429
+  (too many requests), nothing is sent to that host until `Retry-After` has
+  passed (10 minutes if not given).
+- **HTTPS only**, gzip and deflate accepted, redirects followed but only to
+  hosts the spec allows, GET for fetching (no HEAD before GET).
+- **Deprecated API versions** (HTTP 203) are shown as a warning in the
+  preview and the lookup results.
+- **Credits**: a spec can carry `:attribution`; it's shown on the source and
+  on every object imported from it, with a note that the data was converted
+  and the provider isn't responsible for the changes.
+
+### MET Norway (api.met.no)
+
+Before using any `*.met.no` source, **read and accept MET's [Terms of
+Service](https://api.met.no/doc/TermsOfService) yourself**. Their terms say a
+person has to do this; it can't be delegated to software or an AI. In short,
+and what Object Desktop does about each:
+
+| MET's terms | Object Desktop |
+|---|---|
+| Identifying User-Agent with contact details | Sends the one above; add `OD_CONTACT` if you like |
+| Cache, don't repeat requests before `Expires`, use `If-Modified-Since` | Done for every request |
+| Below 20 requests/second; stop at once on 429 | Paced to 10/s per host at most; backs off on 429 |
+| Coordinates at most 4 decimals | Truncated automatically for `*.met.no` (altitude to whole metres) |
+| Credit MET Norway (CC BY 4.0), say if data was changed | A `*.met.no` spec is refused without `:attribution`; the credit is shown on every imported object |
+| Watch for 203 (deprecated version) | Shown as a warning |
+| HTTPS, redirects, gzip | Yes |
+| Spread scheduled requests | Imports only run when you ask; any future scheduling must add random delays |
+| Don't present the service as Yr, NRK or MET | Don't name your sources "Yr" |
+
+The bundled example (`resources/od/examples/met-weather.edn`) fetches
+Locationforecast 2.0 for Bergen into a Forecast type. Change `lat`, `lon` and
+`altitude` for your place. MET asks for at most one request per 30 minutes for
+the same place; the cache takes care of that, because MET's answers say when
+they expire.
+
 ## Tests
 
 ```sh
@@ -334,6 +384,7 @@ src/od/source.clj     sources as objects: meta/Source and its actions
 src/od/source/engine.clj  spec checking, fetching, mapping, preview and import
 src/od/source/xml.clj     safe XML reading into path-friendly data
 src/od/vocab.clj      shared vocabularies: prefixes and identifier checks
+src/od/http.clj       all HTTP: identification, caching, pacing, redirects, MET rules
 src/od/family.clj     family relationships: rules, the Family section, actions
 src/od/llm.clj        a small client for Anthropic's Messages API
 src/od/draft.clj      Draft spec with Claude: prompt, checks, review, accept
@@ -341,11 +392,11 @@ src/od/types.clj      Person, Note, Project, Link and their actions
 src/od/web.clj        the object browser (pages, forms, HTTP server)
 src/od/html.clj       a tiny Hiccup-style renderer
 src/od/examples.clj   sample objects and the bank example
-resources/od/examples/  example specs (bank CSV, Brønnøysund) and a sample bank export
+resources/od/examples/  example specs (bank CSV, Brønnøysund, MET weather) and a sample bank export
 resources/od/spec-guide.md  the spec reference given to Claude when drafting
 src/od/main.clj       command line entry point
 dev/od/dev.clj        REPL helpers
-test/od/              store, action, type-definition, source, lookup, drafting, XML, family and web tests
+test/od/              store, action, type-definition, source, lookup, drafting, XML, family, HTTP and web tests
 ```
 
 ## Adding a type in code

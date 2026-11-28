@@ -17,10 +17,10 @@
             [clojure.string :as str]
             [datascript.core :as d]
             [od.registry :as reg]
+            [od.http :as http]
             [od.source.xml :as xml]
             [od.store :as store])
   (:import [java.net URI]
-           [java.net.http HttpClient HttpClient$Redirect HttpRequest HttpResponse$BodyHandlers]
            [java.security MessageDigest]
            [java.time Duration Instant LocalDate LocalDateTime OffsetDateTime ZoneId]
            [java.time.format DateTimeFormatter]
@@ -83,6 +83,27 @@
                        :when (not (input-keys p))]
                    (str "The URL uses {" (name p) "}, which is not one of the :inputs."))))))
 
+(defn spec-hosts
+  "Hosts a spec's URLs point at."
+  [{:keys [http]}]
+  (set (keep #(try (.getHost (URI. (str/replace (str %) #"\{[^}]*\}" "x"))) (catch Exception _ nil))
+             (cons (:url http) (vals (:url-by http))))))
+
+(def met-attribution
+  {:text "Data from MET Norway"
+   :provider "MET Norway"
+   :url "https://www.met.no/en"
+   :license "CC BY 4.0"
+   :license-url "https://creativecommons.org/licenses/by/4.0/"})
+
+(defn- check-attribution [{:keys [attribution] :as spec}]
+  (cond-> []
+    (and (some? attribution) (not (and (map? attribution) (string? (:text attribution)))))
+    (conj ":attribution should be a map with at least :text, like {:text \"Data from X\" :license \"CC BY 4.0\" :license-url \"...\"}.")
+    (and (some http/met-host? (spec-hosts spec)) (not (map? attribution)))
+    (conj (str "MET Norway's terms require crediting their data (CC BY 4.0). Add "
+               (pr-str (dissoc met-attribution :provider)) " as :attribution."))))
+
 (defn check-spec
   "A list of problems with a spec, empty when it's fine."
   [{:keys [kind http csv map] :as spec}]
@@ -98,6 +119,7 @@
                  (conj ":csv :separator should be one character, like \";\"."))]
     (cond-> errors
       (:lookup spec) (into (check-lookup spec))
+      true (into (check-attribution spec))
       (map? map) (check-mapping ":map " map)
       (map? map) (into (for [[a v] (:attrs map)
                              :when (and (map? v) (:ref v))
@@ -127,29 +149,15 @@
     (refuse (str "Unknown auth type " type))))
 
 (defn http-send
-  "One HTTP request. body, when given, is sent as is (set Content-Type in
-  headers). Redirects are not followed."
+  "One HTTP request to a URI that has already been checked, through od.http
+  (User-Agent, gzip, pacing, caching). Redirects stay on the same host."
   ([^URI uri headers] (http-send uri "GET" headers nil))
   ([^URI uri method headers body]
-   (let [client (-> (HttpClient/newBuilder)
-                    (.followRedirects HttpClient$Redirect/NEVER)
-                    (.connectTimeout (Duration/ofSeconds 10))
-                    (.build))
-         publisher (if body
-                     (java.net.http.HttpRequest$BodyPublishers/ofString body)
-                     (java.net.http.HttpRequest$BodyPublishers/noBody))
-         req (-> (reduce (fn [b [k v]] (.header b k v))
-                         (-> (HttpRequest/newBuilder uri)
-                             (.timeout (Duration/ofSeconds 120))
-                             (.method method publisher))
-                         headers)
-                 (.build))
-         resp (.send client req (HttpResponse$BodyHandlers/ofString))]
-     {:status (.statusCode resp)
-      :body (.body resp)
-      :headers (into {} (for [[k vs] (.map (.headers resp))] [(str/lower-case k) (first vs)]))})))
-
-(defn- http-get [uri headers] (http-send uri headers))
+   (http/request (str uri)
+                 (fn [u] (let [v (URI. u)]
+                           (if (= (.getHost v) (.getHost uri)) (allowed-url! u #{(.getHost uri)})
+                               (refuse (str "A redirect tried to leave " (.getHost uri) ": " u)))))
+                 {:method method :headers headers :body body})))
 
 (defn checked-uri
   "The URI for url if it may be contacted: its host in allow-hosts, https
@@ -219,12 +227,16 @@
          items (or (:items opts) (:items spec) [])
          headers (merge {"Accept" (if xml? xml-accept "application/json")} headers (auth-headers auth))
          max-pages (or (:max-pages paginate) (if lookup? 1 20))]
-     (loop [url url pages 0 acc []]
-       (let [uri (allowed-url! url allow-hosts)
-             {:keys [status body] :as resp} (http-get uri headers)]
+     (loop [url url pages 0 acc [] warnings []]
+       (let [{:keys [status body] :as resp} (http/request url #(allowed-url! % allow-hosts) {:headers headers})
+             uri (URI. (:url resp))
+             warnings (into warnings (:warnings resp))]
          (if (and lookup? (= 404 status))
-           {:items acc :pages (inc pages)}
+           {:items acc :pages (inc pages) :warnings warnings}
            (do
+             (when (= 403 status)
+               (refuse (str (.getHost uri) " refused the request (403). Some services, like api.met.no, refuse "
+                            "requests that don't identify the application, or that break their terms.")))
              (when-not (<= 200 status 299)
                (refuse (str "The server answered " status " for " url)))
              (let [data (if xml?
@@ -238,8 +250,8 @@
                               :next-field (get-path data (:path paginate))
                               nil)]
                (if (and next-url (< pages max-pages) (seq batch))
-                 (recur (str (.resolve uri ^String next-url)) pages acc)
-                 {:items acc :pages pages})))))))))
+                 (recur (str (.resolve uri ^String next-url)) pages acc warnings)
+                 {:items acc :pages pages :warnings warnings})))))))))
 
 (defn fetch-lookup
   "Records for a lookup with these inputs. :url-by and :items-by pick a URL
@@ -420,8 +432,8 @@
   ([s source-id spec file]
    (let [problems (check-spec spec)]
      (when (seq problems) (refuse (str "The spec has problems: " (str/join " " problems)))))
-   (let [{:keys [items pages]} (fetch spec file)]
-     (plan-items s source-id spec items pages))))
+   (let [{:keys [items pages warnings]} (fetch spec file)]
+     (assoc (plan-items s source-id spec items pages) :warnings (vec warnings)))))
 
 (defn plan-items
   "Map already fetched records to a plan, without writing."
@@ -445,11 +457,12 @@
         :pages pages
         :count (count items)})))
 
-(defn summary [{:keys [objects errors count]}]
+(defn summary [{:keys [objects errors count warnings]}]
   (let [n (frequencies (map :status objects))]
     (str count " records: " (get n :new 0) " new, " (get n :changed 0) " changed, "
          (get n :unchanged 0) " unchanged"
-         (when (seq errors) (str ", " (clojure.core/count errors) " problems")))))
+         (when (seq errors) (str ", " (clojure.core/count errors) " problems"))
+         (when (seq warnings) (str ", " (clojure.core/count warnings) " warning" (when (next warnings) "s"))))))
 
 (defn apply!
   "Commit a plan as one transaction, and record the run on the source.

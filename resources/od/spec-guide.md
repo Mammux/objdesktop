@@ -2,6 +2,20 @@
 
 A spec is one EDN map. Plain EDN only: no reader tags, no code, no regex literals (patterns are strings).
 
+## Credits and terms
+
+When a provider's licence or terms ask for credit, add `:attribution`; it is shown on the source and
+on every object imported from it, with a note that the data was converted:
+
+```
+:attribution {:text "Data from MET Norway" :provider "MET Norway" :url "https://www.met.no/en"
+              :license "CC BY 4.0" :license-url "https://creativecommons.org/licenses/by/4.0/"}
+```
+
+It is required for MET Norway (`*.met.no`, e.g. api.met.no). Object Desktop already sends an identifying
+User-Agent, caches answers until they expire, and truncates coordinates to 4 decimals for MET; use their
+newest product versions (for example `locationforecast/2.0/compact`). Don't name sources after Yr.
+
 ## Kinds
 
 - `:kind :csv` reads a CSV file: `:csv {:separator ";" :encoding "UTF-8" :file "/path/file.csv"}`.

@@ -69,6 +69,30 @@
 (defn spec-of [s id]
   (engine/read-spec (or (store/value s id :source/spec) "")))
 
+(defn attribution-of [s source-id]
+  (try (let [a (:attribution (spec-of s source-id))] (when (and (map? a) (string? (:text a))) a))
+       (catch Exception _ nil)))
+
+(defn- safe-href [u] (when (and (string? u) (re-matches #"https?://\S+" u)) u))
+
+(defn credit-view
+  "The credit line for data from a source. via: the Source's id, when shown
+  on an imported object; derived?: say that the data was changed."
+  [s {:keys [text provider url license license-url]} via derived?]
+  [:p {:class "credit"}
+   (if (safe-href url) [:a {:href url :target "_blank" :rel "noopener noreferrer"} text] text)
+   (when license
+     (list ", licensed under "
+           (if (safe-href license-url) [:a {:href license-url :target "_blank" :rel "noopener noreferrer"} license] license)))
+   "."
+   (when via (list " Imported by " [:a {:href (str "/e/" via)} (store/label s via)] "."))
+   (when derived?
+     (str " Converted into objects by Object Desktop, which selects and reformats fields; "
+          (or provider "the provider") " is not responsible for these changes."))])
+
+(defn- warnings-view [warnings]
+  (for [w warnings] [:p {:class "warning" :role "alert"} w]))
+
 (defn- file-params [s id]
   (let [spec (try (spec-of s id) (catch Exception _ nil))]
     (if (engine/file-kind? spec)
@@ -96,9 +120,10 @@
 (defn preview-view
   "Hiccup for a plan."
   [s the-plan]
-  (let [{:keys [objects errors pages]} the-plan
+  (let [{:keys [objects errors pages warnings]} the-plan
         shown (take 50 (remove #(= :unchanged (:status %)) objects))]
     (list
+     (warnings-view warnings)
      [:p [:strong (engine/summary the-plan)]
       [:span {:class "muted"} (str " · " pages (if (= 1 pages) " page" " pages") " fetched. Nothing has been written yet.")]]
      (when (seq errors)
@@ -129,6 +154,15 @@
 
 ;; ---------------------------------------------------------------- actions
 
+(reg/register-note!
+ {:id :source/credit
+  :render (fn [s id]
+            (if (= :meta/Source (store/entity-type s id))
+              (when-let [a (attribution-of s id)] (credit-view s a nil false))
+              (when-let [src (:id (store/value s id :source/origin))]
+                (when (store/exists? s src)
+                  (when-let [a (attribution-of s src)] (credit-view s a src true))))))})
+
 (reg/register-action!
  {:id :source/preview
   :label "Preview import"
@@ -136,7 +170,8 @@
   :params file-params
   :run (fn [s id {:keys [file]}]
          (let [the-plan (engine/plan s id (spec-of s id) file)]
-           {:view (preview-view s the-plan)
+           {:view (list (when-let [a (attribution-of s id)] (credit-view s a nil true))
+                        (preview-view s the-plan))
             :next {:action :source/import
                    :label (if (some #(not= :unchanged (:status %)) (:objects the-plan))
                             "Import these" "Import anyway")
@@ -255,7 +290,7 @@
                           " before this lookup can link its result. Add it with Add attribute on the type.")))
     (when (every? str/blank? (vals inputs))
       (engine/refuse "Please fill in something to look up."))
-    (let [{:keys [items pages]} (engine/fetch-lookup spec inputs)
+    (let [{:keys [items pages warnings]} (engine/fetch-lookup spec inputs)
           ext-of #(str source-id "/" (subs (str map-type) 1) "/" (engine/identity-value % ident))
           pick (not-empty (get params :pick))]
       (if pick
@@ -285,6 +320,8 @@
                                              {:pick k}
                                              (when-let [ls (get params :link-similar)] {:link-similar ls}))}))]
           {:view (list
+                  (warnings-view warnings)
+                  (when-let [a (:attribution spec)] (when (string? (:text a)) (credit-view s a nil false)))
                   [:p (if (empty? choices)
                         (str "No matches for " (str/join ", " (remove str/blank? (vals inputs))) ".")
                         (str (count items) (if (= 1 (count items)) " match" " matches")

@@ -1,0 +1,23 @@
+;; Weather forecast for one place, from MET Norway's Locationforecast 2.0.
+;; Before using it, read and accept MET's terms: https://api.met.no/doc/TermsOfService
+;; Object Desktop identifies itself, caches answers until they expire (MET
+;; asks for no more than one request per 30 minutes for the same place), and
+;; truncates coordinates to 4 decimals. Change lat, lon and altitude (metres)
+;; for your place.
+{:kind :http-json
+ :http {:url "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=60.3913&lon=5.3221&altitude=12"
+        :allow-hosts #{"api.met.no"}}
+ :items [:properties :timeseries]
+ :attribution {:text "Data from MET Norway"
+               :provider "MET Norway"
+               :url "https://www.met.no/en"
+               :license "CC BY 4.0"
+               :license-url "https://creativecommons.org/licenses/by/4.0/"}
+ :map {:type :forecast/Forecast
+       :identity [:time]
+       :attrs {:forecast/hour          [:time]
+               :forecast/time          {:path [:time] :as :inst}
+               :forecast/temperature   [:data :instant :details :air_temperature]
+               :forecast/wind-speed    [:data :instant :details :wind_speed]
+               :forecast/precipitation [:data :next_1_hours :details :precipitation_amount]
+               :forecast/symbol        [:data :next_1_hours :summary :symbol_code]}}}

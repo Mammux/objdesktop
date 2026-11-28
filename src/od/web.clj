@@ -61,6 +61,8 @@ button.small{min-height:30px;padding:4px 10px;font-size:12px}
 .buttons{display:flex;gap:8px;justify-content:flex-end}
 .error{color:#A33A00;font-weight:600}
 ul.objects{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 14px;list-style:none}ul.objects li{padding:6px 0}
+p.credit{font-size:12px;color:var(--muted);background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:0 0 12px}
+p.warning{color:#8A3B00;background:#FDF0DC;border-radius:8px;padding:8px 12px}
 details.attrs{margin:4px 0 18px}details.attrs summary{cursor:pointer;color:var(--accent)}details.attrs table{margin-top:8px}
 .family td:first-child{color:var(--muted);white-space:nowrap;width:170px}
 li.choice button{white-space:nowrap}li.choice{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid #F0EEE9}li.choice:last-child{border-bottom:0}
@@ -281,6 +283,7 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                [:a {:class "chip" :href (type-url type)} (kw-path type)]
                [:code {:class "muted"} id]]
               [:h1 (store/label s id)]
+              (for [{:keys [render]} (reg/notes)] (render s id))
               (if (seq groups)
                 (for [[ns fs] groups]
                   [:div

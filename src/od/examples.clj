@@ -97,3 +97,19 @@
                       [:db/add (store/ref ola) :person/gender "male"]
                       [:db/add (store/ref per) :person/spouse (store/ref liv)]])
     s))
+
+(defn load-weather-example!
+  "A Forecast type and a source for MET Norway's Locationforecast (Bergen).
+  Nothing is fetched until you preview or import. Returns the store."
+  [s]
+  (let [t (store/create! s :meta/Type {:type/name "Forecast"
+                                       :type/description "Hourly weather forecasts. Data from MET Norway."})]
+    (add-attrs! s t [{:name "hour" :kind "string" :cardinality "one" :label "yes"}
+                     {:name "time" :kind "inst" :cardinality "one"}
+                     {:name "temperature" :kind "number" :cardinality "one"}
+                     {:name "wind-speed" :kind "number" :cardinality "one"}
+                     {:name "precipitation" :kind "number" :cardinality "one"}
+                     {:name "symbol" :kind "string" :cardinality "one"}])
+    (store/create! s :meta/Source {:source/name "Weather in Bergen (MET Norway)"
+                                   :source/spec (example-text "met-weather.edn")})
+    s))

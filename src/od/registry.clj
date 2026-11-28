@@ -90,6 +90,15 @@
   (swap! registry assoc-in [:sections id] section)
   id)
 
+(defn register-note!
+  "A short note shown under the title of any object's page, when render
+  returns something: {:id :ns/name :render (fn [store id] hiccup-or-nil)}."
+  [{:keys [id] :as note}]
+  (swap! registry assoc-in [:notes id] note)
+  id)
+
+(defn notes [] (sort-by :id (vals (:notes @registry))))
+
 (defn sections-for [type]
   (sort-by :id (filter #(= type (:type %)) (vals (:sections @registry)))))
 

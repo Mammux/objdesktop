@@ -26,6 +26,7 @@
               (-> (store/create)
                   examples/load-sample!
                   examples/load-family-example!
+                  examples/load-weather-example!
                   (examples/load-bank-example! (examples/write-example-csv! (System/getProperty "java.io.tmpdir")))))]
      (reset! state {:store st :server (web/start! st {:port port})})
      (println (str "http://localhost:" port))

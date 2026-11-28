@@ -4,6 +4,7 @@
   (:gen-class)
   (:require [clojure.java.io :as io]
             [od.examples :as examples]
+            [od.http :as http]
             [od.store :as store]
             [od.types]
             [od.web :as web]))
@@ -23,14 +24,19 @@
 
 (defn -main [& args]
   (let [{:keys [file port sample] :as opts} (parse-args args)
+        _ (alter-var-root #'http/*cache-dir*
+                          (constantly (io/file (.getParentFile (io/file (.getAbsolutePath (io/file file)))) "http-cache")))
         s (store/open file)]
     (when (and sample (zero? (store/version s)))
       (examples/load-sample! s)
       (examples/load-family-example! s)
+      (examples/load-weather-example! s)
       (examples/load-bank-example!
        s (examples/write-example-csv! (.getParentFile (io/file (.getAbsolutePath (io/file file)))))))
     (web/start! s opts)
     (println (str "Object Desktop on http://localhost:" port "  (store: " file ", "
                   (count (store/all-ids s)) " objects)"))
     (println "Ctrl-C to stop. Every change is saved as it happens.")
+    (println (str "Requests identify themselves as: " (http/user-agent)
+                  (when-not (System/getenv "OD_CONTACT") "  (set OD_CONTACT to add your email)")))
     @(promise)))
