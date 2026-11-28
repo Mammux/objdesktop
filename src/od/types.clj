@@ -5,6 +5,7 @@
             [od.meta]
             [od.source]
             [od.draft]
+            [od.family]
             [od.registry :as reg]
             [od.store :as store])
   (:import [java.util Date]))
@@ -14,19 +15,27 @@
 (reg/register-type!
  {:type :person/Person
   :name "Person"
-  :attrs [{:attr :person/name :kind :string}
-          {:attr :person/email :kind :string :cardinality :many}
-          {:attr :person/handle :kind :string :cardinality :many}]
+  :same-as ["schema:Person" "wd:Q5" "foaf:Person"]
+  :attrs [{:attr :person/name :kind :string :same-as ["schema:name" "foaf:name"]}
+          {:attr :person/email :kind :string :cardinality :many :same-as ["schema:email"]}
+          {:attr :person/handle :kind :string :cardinality :many}
+          ;; Family: only parents and spouses are stored; od.family derives the rest.
+          {:attr :person/parent :kind :ref :cardinality :many :ref-type :person/Person
+           :same-as ["schema:parent" "rel:childOf"]}
+          {:attr :person/spouse :kind :ref :cardinality :many :ref-type :person/Person
+           :same-as ["schema:spouse" "wdt:P26" "rel:spouseOf"]}
+          {:attr :person/gender :kind :string :no-form true :same-as ["schema:gender" "wdt:P21"]}]
   :label-attrs [:person/name]
   :list-attrs [:person/email]})
 
 (reg/register-type!
  {:type :note/Note
   :name "Note"
-  :attrs [{:attr :note/title :kind :string}
-          {:attr :note/text :kind :text}
-          {:attr :note/created :kind :inst}
-          {:attr :note/about :kind :ref :cardinality :many}]
+  :same-as ["schema:NoteDigitalDocument"]
+  :attrs [{:attr :note/title :kind :string :same-as ["schema:name"]}
+          {:attr :note/text :kind :text :same-as ["schema:text"]}
+          {:attr :note/created :kind :inst :same-as ["schema:dateCreated"]}
+          {:attr :note/about :kind :ref :cardinality :many :same-as ["schema:about"]}]
   :label-attrs [:note/title]
   :list-attrs [:note/created]
   :on-create #(merge {:note/created (Date.)} %)})
@@ -34,9 +43,10 @@
 (reg/register-type!
  {:type :project/Project
   :name "Project"
-  :attrs [{:attr :project/name :kind :string}
+  :same-as ["schema:Project"]
+  :attrs [{:attr :project/name :kind :string :same-as ["schema:name"]}
           {:attr :project/status :kind :string}
-          {:attr :project/description :kind :text}
+          {:attr :project/description :kind :text :same-as ["schema:description"]}
           {:attr :project/member :kind :ref :cardinality :many}]
   :label-attrs [:project/name]
   :list-attrs [:project/status]
@@ -45,10 +55,11 @@
 (reg/register-type!
  {:type :link/Link
   :name "Link"
-  :attrs [{:attr :link/url :kind :url}
-          {:attr :link/title :kind :string}
-          {:attr :link/source :kind :ref}
-          {:attr :link/tag :kind :string :cardinality :many}]
+  :same-as ["schema:WebPage"]
+  :attrs [{:attr :link/url :kind :url :same-as ["schema:url"]}
+          {:attr :link/title :kind :string :same-as ["schema:name"]}
+          {:attr :link/source :kind :ref :same-as ["schema:isBasedOn"]}
+          {:attr :link/tag :kind :string :cardinality :many :same-as ["schema:keywords"]}]
   :label-attrs [:link/title :link/url]
   :list-attrs [:link/url]})
 

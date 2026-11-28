@@ -50,17 +50,18 @@
                                          :type/description "Companies and other legal entities."})
         tx (store/create! s :meta/Type {:type/name "Transaction"
                                         :type/description "Bank transactions."})]
-    (add-attrs! s org [{:name "name" :kind "string" :cardinality "one" :label "yes"}
-                       {:name "orgnr" :kind "string" :cardinality "one"}
+    ((:run (reg/action :meta/add-same-as)) s org {:ids "schema:Organization wd:Q43229 org:Organization"})
+    (add-attrs! s org [{:name "name" :kind "string" :cardinality "one" :label "yes" :same-as "schema:legalName"}
+                       {:name "orgnr" :kind "string" :cardinality "one" :same-as "schema:taxID"}
                        {:name "form" :kind "string" :cardinality "one"}
-                       {:name "address" :kind "string" :cardinality "one"}
-                       {:name "postcode" :kind "string" :cardinality "one"}
-                       {:name "city" :kind "string" :cardinality "one"}
+                       {:name "address" :kind "string" :cardinality "one" :same-as "schema:streetAddress"}
+                       {:name "postcode" :kind "string" :cardinality "one" :same-as "schema:postalCode"}
+                       {:name "city" :kind "string" :cardinality "one" :same-as "schema:addressLocality"}
                        {:name "industry" :kind "string" :cardinality "one"}
-                       {:name "website" :kind "string" :cardinality "one"}])
-    (add-attrs! s tx [{:name "text" :kind "string" :cardinality "one" :label "yes"}
+                       {:name "website" :kind "string" :cardinality "one" :same-as "schema:url"}])
+    (add-attrs! s tx [{:name "text" :kind "string" :cardinality "one" :label "yes" :same-as "schema:description"}
                       {:name "date" :kind "inst" :cardinality "one"}
-                      {:name "amount" :kind "number" :cardinality "one"}
+                      {:name "amount" :kind "number" :cardinality "one" :same-as "schema:amount"}
                       {:name "counterparty" :kind "ref" :cardinality "one" :ref-type "organisation/Organisation"}])
     (store/create! s :meta/Source {:source/name "Bank export"
                                    :source/spec (str/replace (example-text "bank-csv.edn") "BANK_CSV_PATH" (str csv-path))})
@@ -75,3 +76,24 @@
     (io/make-parents f)
     (spit f (example-text "bank.csv"))
     (str f)))
+
+(defn load-family-example!
+  "A small family around Ola Hansen from the sample: parents, a sister with a
+  husband and a daughter, and a half-brother. Returns the store."
+  [s]
+  (let [ola (first (filter #(= "Ola Hansen" (store/label s %)) (store/ids-of-type s :person/Person)))
+        person (fn [n g & {:as attrs}]
+                 (store/create! s :person/Person (merge {:person/name n :person/gender g} attrs)))
+        per (person "Per Hansen" "male")
+        liv (person "Liv Hansen" "female")
+        anne (person "Anne Lie" "female")
+        ingrid (person "Ingrid Hansen" "female" :person/parent [per liv])
+        erik (person "Erik Berg" "male" :person/spouse [ingrid])
+        _nora (person "Nora Berg" "female" :person/parent [ingrid erik])
+        _jonas (person "Jonas Hansen" "male" :person/parent [per anne])]
+    (store/transact! s "Example family"
+                     [[:db/add (store/ref ola) :person/parent (store/ref per)]
+                      [:db/add (store/ref ola) :person/parent (store/ref liv)]
+                      [:db/add (store/ref ola) :person/gender "male"]
+                      [:db/add (store/ref per) :person/spouse (store/ref liv)]])
+    s))

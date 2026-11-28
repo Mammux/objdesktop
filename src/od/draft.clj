@@ -21,7 +21,8 @@
             [od.registry :as reg]
             [od.source :as source]
             [od.source.engine :as engine]
-            [od.store :as store])
+            [od.store :as store]
+            [od.vocab :as vocab])
   (:import [java.net URI]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files]
@@ -71,14 +72,16 @@
   []
   (str/join
    "\n"
-   (for [{:keys [type name attrs label-attrs]} (remove :meta? (reg/types))]
+   (for [{:keys [type name attrs label-attrs same-as]} (remove :meta? (reg/types))]
      (str "- " type " \"" name "\""
           (when (seq label-attrs) (str " (labelled by " (first label-attrs) ")"))
+          (when (seq same-as) (str " same as " (str/join " " same-as)))
           (str/join (for [a attrs
-                          :let [{:keys [kind cardinality ref-type]} (reg/attr-def a)]]
+                          :let [{:keys [kind cardinality ref-type same-as]} (reg/attr-def a)]]
                       (str "\n    " a " " (clojure.core/name (or kind :string))
                            (when (= :many cardinality) ", many")
-                           (when ref-type (str ", refers to " ref-type)))))))))
+                           (when ref-type (str ", refers to " ref-type))
+                           (when (seq same-as) (str ", same as " (str/join " " same-as))))))))))
 
 (defn system-prompt []
   (str "You help configure Object Desktop, a personal object store. You write a source spec: "
@@ -96,6 +99,11 @@
        "Kinds: :string :text :url :number :inst :ref (a :ref also gives :ref-type :ns/Type). "
        "Its key is :post/Post and its attributes are :post/text and so on: the namespace is the type name in lower case, with hyphens for spaces. "
        "Mark one :string attribute with :label true.\n"
+       "- Give new types and attributes :same-as identifiers from shared vocabularies when one clearly fits, "
+       "for example :same-as [\"schema:Book\" \"wd:Q571\"] on a type or [\"schema:isbn\"] on an attribute. "
+       "Prefer schema.org; add Wikidata only for ids you are sure of. Leave :same-as out rather than guess. Known prefixes:\n"
+       (vocab/prompt-text) "\n"
+       "- Two types with the same identifier mean the same kind of thing, so reuse a type of the user's whose :same-as matches.\n"
        "- You can't add attributes to existing types. Map only attributes that exist or that you define.\n"
        "- Never put secrets in the spec. If an API needs a key, use :auth with :env naming an environment variable, and say in :notes which one to set.\n"
        "- List every host in :allow-hosts, and use https.\n"
@@ -203,13 +211,16 @@
                [:thead [:tr [:th "Type"] [:th "Attributes"]]]
                [:tbody
                 (for [{tname :name :keys [description attributes]} new-types]
-                  [:tr [:td [:strong (str tname)] (when description [:div {:class "muted"} (str description)])]
+                  [:tr [:td [:strong (str tname)] (when description [:div {:class "muted"} (str description)])
+                        (when-let [ids (seq (:same-as (first (filter #(= tname (:name %)) new-types))))]
+                          [:div {:class "muted"} (str "Same as " (str/join " " ids))])]
                    [:td (interpose [:br]
-                                   (for [{aname :name :keys [kind cardinality ref-type label]} attributes]
+                                   (for [{aname :name :keys [kind cardinality ref-type label same-as]} attributes]
                                      (str aname " · " (clojure.core/name (or (keyword (str/replace (str (or kind "string")) #"^:" "")) :string))
                                           (when (= "many" (str/replace (str cardinality) #"^:" "")) ", many")
                                           (when ref-type (str " → " (str/replace (str ref-type) #"^:" "")))
-                                          (when label " (label)"))))]])]]]))
+                                          (when label " (label)")
+                                          (when (seq same-as) (str " · same as " (str/join " " same-as))))))]])]]]))
      [:h2 "Spec"]
      [:pre {:class "code"} (spec-text spec)])))
 

@@ -24,6 +24,11 @@ of it is generated from the type registry, so a new type or action needs no UI c
   their source. A **lookup source** fetches on demand instead: it adds an
   action to the types you choose, such as looking up the company behind a
   bank transaction in Brønnøysundregistrene.
+- **Shared identifiers**: types and attributes can say what they mean in
+  shared vocabularies (schema.org, Wikidata, FOAF, PROV-O and others), so
+  sources and other tools can agree on what a Person or an Organisation is.
+- **Family**: only parents and spouses are stored; siblings, grandparents,
+  cousins, in-laws and step-relations are derived by Datalog rules.
 - **Drafting with Claude**: describe a source (and optionally link its API
   documentation or give a sample), and Claude drafts the spec and any new types
   it needs. The draft is checked, shown for review, and only saved when you
@@ -220,6 +225,48 @@ refreshes it. The bundled example (`resources/od/examples/brreg.edn`):
 - The action belongs to the source: changing the spec changes it, and
   deleting the source removes it.
 
+## Shared identifiers ("same as")
+
+Types and attributes can carry identifiers from shared vocabularies, written
+as `prefix:name` or as a full https address. The built-in types have them
+(Person is `schema:Person`, `wd:Q5`, `foaf:Person`; `person/spouse` is
+`schema:spouse`, `wdt:P26`), and so does the bank example. Each type's page
+shows them as links, with a table of its attributes.
+
+For types you define: **Add same-as identifier** and **Remove same-as
+identifier** on a Type or Attribute object, or the *Same as* field in **Add
+attribute**. Known prefixes: `schema:` (schema.org), `wd:` and `wdt:`
+(Wikidata items and properties), `foaf:`, `rel:` (RELATIONSHIP), `prov:`,
+`org:`, `vcard:`, `dcterms:`, `gx:` (GEDCOM X); see `src/od/vocab.clj`.
+
+Claude sees these identifiers when drafting a spec, so it can tell that a
+source's people are your `schema:Person` type, and it is asked to give new
+types and attributes identifiers when one clearly fits.
+
+## Family
+
+A Person's page has a **Family** section, worked out when the page is shown:
+
+| Stored | Derived by rules |
+|---|---|
+| `person/parent` (any number) | siblings and half-siblings, grandparents, grandchildren, great-grandparents |
+| `person/spouse` (stored once, read both ways) | uncles and aunts, nephews and nieces, cousins, parents-, children- and siblings-in-law, step-parents and stepchildren |
+
+Because nothing derived is stored, nothing goes out of date: add one parent
+and every grandchild and cousin follows. `person/gender`, if set, only picks
+the words (father or mother, half-brother or half-sister); without it the
+neutral word is used. Hover a relation to see its identifiers.
+
+Actions on a person: **Add parent**, **Add child**, **Add spouse**, **New
+relative** (creates the person and the link in one step; a new sibling gets
+the same parents), **Set gender** and **Remove family link**. Impossible links
+are refused, such as making someone their own ancestor. The rules are in
+`src/od/family.clj` and are ordinary Datascript Datalog, so you can use them in
+your own queries too.
+
+`--sample` includes a small family around Ola Hansen, with a half-brother and
+in-laws.
+
 ## Drafting specs with Claude
 
 Writing specs by hand is optional. Set an API key before starting the desktop:
@@ -286,6 +333,8 @@ src/od/meta.clj       types and attributes as objects: meta/Type, meta/Attribute
 src/od/source.clj     sources as objects: meta/Source and its actions
 src/od/source/engine.clj  spec checking, fetching, mapping, preview and import
 src/od/source/xml.clj     safe XML reading into path-friendly data
+src/od/vocab.clj      shared vocabularies: prefixes and identifier checks
+src/od/family.clj     family relationships: rules, the Family section, actions
 src/od/llm.clj        a small client for Anthropic's Messages API
 src/od/draft.clj      Draft spec with Claude: prompt, checks, review, accept
 src/od/types.clj      Person, Note, Project, Link and their actions
@@ -296,7 +345,7 @@ resources/od/examples/  example specs (bank CSV, Brønnøysund) and a sample ban
 resources/od/spec-guide.md  the spec reference given to Claude when drafting
 src/od/main.clj       command line entry point
 dev/od/dev.clj        REPL helpers
-test/od/              store, action, type-definition, source, lookup, drafting, XML and web tests
+test/od/              store, action, type-definition, source, lookup, drafting, XML, family and web tests
 ```
 
 ## Adding a type in code

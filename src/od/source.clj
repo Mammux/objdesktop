@@ -61,8 +61,8 @@
 ;; Provenance on imported objects. Not part of any type's attribute list, but
 ;; known to the registry so references and lookups work.
 (reg/register-attrs!
- [{:attr :source/origin :kind :ref :ref-type :meta/Source :index true}
-  {:attr :source/external-id :kind :string :index true}])
+ [{:attr :source/origin :kind :ref :ref-type :meta/Source :index true :same-as ["prov:hadPrimarySource"]}
+  {:attr :source/external-id :kind :string :index true :same-as ["schema:identifier"]}])
 
 ;; ---------------------------------------------------------------- helpers
 

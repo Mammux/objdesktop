@@ -7,7 +7,8 @@
             [datascript.core :as d]
             [od.html :as h :refer [raw]]
             [od.registry :as reg]
-            [od.store :as store])
+            [od.store :as store]
+            [od.vocab :as vocab])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress URLDecoder]
            [java.nio.charset StandardCharsets]
@@ -60,6 +61,8 @@ button.small{min-height:30px;padding:4px 10px;font-size:12px}
 .buttons{display:flex;gap:8px;justify-content:flex-end}
 .error{color:#A33A00;font-weight:600}
 ul.objects{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 14px;list-style:none}ul.objects li{padding:6px 0}
+details.attrs{margin:4px 0 18px}details.attrs summary{cursor:pointer;color:var(--accent)}details.attrs table{margin-top:8px}
+.family td:first-child{color:var(--muted);white-space:nowrap;width:170px}
 li.choice button{white-space:nowrap}li.choice{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid #F0EEE9}li.choice:last-child{border-bottom:0}
 pre.code{margin:0;font:12px/1.5 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;background:#F7F6F2;border-radius:6px;padding:8px 10px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -97,6 +100,13 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
       :else (str v))))
 
 (defn- type-label [s id] (reg/type-name (store/entity-type s id)))
+
+(defn same-as-links
+  "Identifiers as links to what they mean."
+  [ids]
+  (interpose " · "
+             (for [x ids]
+               [:a {:href (vocab/expand x) :target "_blank" :rel "noopener noreferrer" :class "mono"} x])))
 
 (defn- n-objects [n] (str n (if (= 1 n) " object" " objects")))
 
@@ -218,11 +228,26 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
     (layout s name
             [:div {:class "head"} [:h1 name] [:span {:class "chip"} (kw-path type)]]
             (when description [:p {:class "text"} description])
+            (when (seq (:same-as (reg/type-def type)))
+              [:p "Same as " (same-as-links (:same-as (reg/type-def type)))])
             [:p {:class "muted"}
              (n-objects (count ids)) " · "
              (if dynamic
                (list "defined in the store · " [:a {:href (entity-url id)} "edit this type"])
                "built in")]
+            [:details {:class "attrs"}
+             [:summary "Attributes"]
+             [:div {:class "scroll"}
+              [:table
+               [:thead [:tr [:th "Attribute"] [:th "Kind"] [:th "Same as"]]]
+               [:tbody
+                (for [a (:attrs (reg/type-def type))
+                      :let [{:keys [kind cardinality ref-type same-as]} (reg/attr-def a)]]
+                  [:tr [:td [:code (kw-path a)]]
+                   [:td (clojure.core/name (or kind :string))
+                    (when (= :many cardinality) ", many")
+                    (when ref-type (list " → " [:a {:href (type-url ref-type)} (reg/type-name ref-type)]))]
+                   [:td (same-as-links same-as)]])]]]]
             (if (seq ids)
               [:div {:class "scroll"}
                [:table
@@ -262,6 +287,8 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                    [:h3 (str ns "/")]
                    [:dl (for [[a v] fs] (list [:dt (name a)] [:dd (display-attr s a v)]))]])
                 [:p {:class "muted"} "No attributes."])
+              (for [{:keys [title render]} (reg/sections-for type)]
+                (list [:h2 title] (render s id)))
               [:h2 "Referenced by"]
               (if (seq refd)
                 [:ul {:class "objects"}

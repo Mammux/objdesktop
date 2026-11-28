@@ -14,7 +14,8 @@
   (:require [clojure.string :as str]
             [datascript.core :as d]
             [od.registry :as reg]
-            [od.store :as store])
+            [od.store :as store]
+            [od.vocab :as vocab])
   (:import [java.util UUID]))
 
 (def reserved-namespaces #{"entity" "type" "attr" "meta"})
@@ -61,7 +62,8 @@
           {:attr :type/name :kind :string}
           {:attr :type/description :kind :text}
           {:attr :type/attribute :kind :ref :cardinality :many :ref-type :meta/Attribute}
-          {:attr :type/label-attribute :kind :ref :ref-type :meta/Attribute}]
+          {:attr :type/label-attribute :kind :ref :ref-type :meta/Attribute}
+          {:attr :type/same-as :kind :string :cardinality :many}]
   :label-attrs [:type/name]
   :list-attrs [:type/key :type/description]
   :on-create (fn [attrs]
@@ -79,7 +81,8 @@
           {:attr :attr/kind :kind :keyword}
           {:attr :attr/cardinality :kind :keyword}
           {:attr :attr/ref-type :kind :keyword}
-          {:attr :attr/doc :kind :text}]
+          {:attr :attr/doc :kind :text}
+          {:attr :attr/same-as :kind :string :cardinality :many}]
   :label-attrs [:attr/key]
   :list-attrs [:attr/kind :attr/cardinality :attr/ref-type]})
 
@@ -101,7 +104,8 @@
                                   :dynamic true
                                   :id (:entity/id a)}
                            (:attr/ref-type a) (assoc :ref-type (:attr/ref-type a))
-                           (:attr/doc a) (assoc :doc (:attr/doc a)))]))
+                           (:attr/doc a) (assoc :doc (:attr/doc a))
+                           (seq (:attr/same-as a)) (assoc :same-as (vec (sort (:attr/same-as a)))))]))
         attr-kind #(or (:kind (get attrs %)) (:kind (reg/attr-def %)))
         types (for [t (entities-of db :meta/Type)
                     :let [k (:type/key t)]
@@ -115,6 +119,7 @@
                    :attrs as
                    :label-attrs (if label [label] [])
                    :list-attrs (vec (take 3 (remove #(or (= label %) (= :text (attr-kind %))) as)))
+                   :same-as (vec (sort (:type/same-as t)))
                    :dynamic true
                    :id (:entity/id t)}))]
     {:types (into {} (map (juxt :type identity)) types)
@@ -147,6 +152,14 @@
         :let [k (store/value s a :attr/key)]]
     [a (kw-str k)]))
 
+(defn checked-ids
+  "Identifiers from text or a list, refused if any isn't valid."
+  [x]
+  (let [ids (if (sequential? x) (vec (distinct (map #(str/trim (str %)) x))) (vocab/parse-list x))
+        problems (keep vocab/problem ids)]
+    (when (seq problems) (throw (reg/user-error (str/join " " problems))))
+    ids))
+
 ;; ---------------------------------------------------------------- actions on types
 
 (reg/register-action!
@@ -166,8 +179,9 @@
                              (for [t (reg/types) :when (not (:meta? t))]
                                [(kw-str (:type t)) (:name t)]))}
              {:name :label :label "Use as the label of its objects" :kind :choice :default "no"
-              :options [["no" "No"] ["yes" "Yes"]]}])
-  :run (fn [s id {:keys [name kind cardinality ref-type label]}]
+              :options [["no" "No"] ["yes" "Yes"]]}
+             {:name :same-as :label "Same as (optional), e.g. schema:name wdt:P1476" :kind :string}])
+  :run (fn [s id {:keys [name kind cardinality ref-type label same-as]}]
          (let [type-k (store/value s id :type/key)
                k (attr-key type-k name)
                kind (keyword (or (not-empty kind) "string"))
@@ -188,7 +202,8 @@
                  (throw (reg/user-error (str (kw-str k) " already exists as " (kw-str ek) ", " (kw-str ec)
                                              " value(s). Use the same kind, or another name."))))))
            (check-fits-data s k kind cardinality)
-           (let [attr-e (if existing (store/ref existing) "attr")
+           (let [same-as (checked-ids same-as)
+                 attr-e (if existing (store/ref existing) "attr")
                  tx (cond-> []
                       (not existing)
                       (into (cond-> [[:db/add "attr" :entity/id (str (UUID/randomUUID))]
@@ -198,7 +213,8 @@
                                      [:db/add "attr" :attr/cardinality cardinality]]
                               ref-type (conj [:db/add "attr" :attr/ref-type ref-type])))
                       true (conj [:db/add type-e :type/attribute attr-e])
-                      (= "yes" label) (conj [:db/add type-e :type/label-attribute attr-e]))]
+                      (= "yes" label) (conj [:db/add type-e :type/label-attribute attr-e])
+                      true (into (for [x same-as] [:db/add attr-e :attr/same-as x])))]
              (store/transact! s (str "Add attribute " (kw-str k) " to " (store/label s id)) tx))
            id))})
 
@@ -245,6 +261,33 @@
   :run (fn [s id _]
          (let [k (store/value s id :type/key)]
            (vec (sort-by #(store/label s %) (store/ids-of-type s k)))))})
+
+(defn- same-as-attr [s id]
+  (case (store/entity-type s id) :meta/Type :type/same-as :meta/Attribute :attr/same-as nil))
+
+(reg/register-action!
+ {:id :meta/add-same-as
+  :label "Add same-as identifier"
+  :applies-to #{:meta/Type :meta/Attribute}
+  :params [{:name :ids :label "Identifiers, e.g. schema:Person wd:Q5 (space separated)" :kind :string :required true}]
+  :run (fn [s id {:keys [ids]}]
+         (let [a (same-as-attr s id)
+               ids (checked-ids ids)]
+           (store/transact! s (str "Same as " (str/join ", " ids) " for " (store/label s id))
+                            (vec (for [x ids] [:db/add (store/ref id) a x])))
+           id))})
+
+(reg/register-action!
+ {:id :meta/remove-same-as
+  :label "Remove same-as identifier"
+  :applies-to #{:meta/Type :meta/Attribute}
+  :available? (fn [s id] (seq (store/values s id (same-as-attr s id))))
+  :params (fn [s id]
+            [{:name :id :label "Identifier" :kind :choice :required true
+              :options (cons ["" "Choose…"] (sort (store/values s id (same-as-attr s id))))}])
+  :run (fn [s id params]
+         (store/retract! s id (same-as-attr s id) (:id params))
+         id)})
 
 ;; ---------------------------------------------------------------- linking, for every type
 
@@ -300,9 +343,9 @@
         (throw (reg/user-error (str "There is already a type called “" (reg/type-name k) "”.")))))
     (vec
      (mapcat
-      (fn [{tname :name :keys [description attributes]} k]
+      (fn [{tname :name :keys [description attributes same-as]} k]
         (let [te (str "type:" (kw-str k))
-              attrs (for [{aname :name :keys [kind cardinality ref-type label]} attributes]
+              attrs (for [{aname :name :keys [kind cardinality ref-type label same-as]} attributes]
                       (let [ak (attr-key k aname)
                             kind (or (as-kw kind) :string)
                             card (or (as-kw cardinality) :one)
@@ -322,6 +365,7 @@
                                                           (kw-str ec) " value(s)."))))))
                         (check-fits-data s ak kind card)
                         {:key ak :kind kind :card card :ref-type ref-type :label label
+                         :same-as (checked-ids (or same-as []))
                          :e (if existing (store/ref existing) (str "attr:" (kw-str ak)))
                          :new? (not existing)}))]
           (when (not= (count attrs) (count (distinct (map :key attrs))))
@@ -332,7 +376,8 @@
             [:db/add te :type/key k]
             [:db/add te :type/name (str/trim tname)]]
            (when-not (str/blank? description) [[:db/add te :type/description (str/trim description)]])
-           (mapcat (fn [{:keys [key kind card ref-type label e new?]}]
+           (for [x (checked-ids (or same-as []))] [:db/add te :type/same-as x])
+           (mapcat (fn [{:keys [key kind card ref-type label e new? same-as]}]
                      (concat
                       (when new?
                         (cond-> [[:db/add e :entity/id (str (UUID/randomUUID))]
@@ -342,6 +387,7 @@
                                  [:db/add e :attr/cardinality card]]
                           ref-type (conj [:db/add e :attr/ref-type ref-type])))
                       [[:db/add te :type/attribute e]]
+                      (for [x same-as] [:db/add e :attr/same-as x])
                       (when label [[:db/add te :type/label-attribute e]])))
                    attrs))))
       types type-keys))))

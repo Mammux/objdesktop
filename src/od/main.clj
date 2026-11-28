@@ -26,6 +26,7 @@
         s (store/open file)]
     (when (and sample (zero? (store/version s)))
       (examples/load-sample! s)
+      (examples/load-family-example! s)
       (examples/load-bank-example!
        s (examples/write-example-csv! (.getParentFile (io/file (.getAbsolutePath (io/file file)))))))
     (web/start! s opts)

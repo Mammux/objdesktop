@@ -80,8 +80,18 @@
   [type]
   (for [a (:attrs (type-def type))
         :let [d (attr-def a)]
-        :when (and (#{:string :text :url} (:kind d)) (= :one (:cardinality d)))]
+        :when (and (#{:string :text :url} (:kind d)) (= :one (:cardinality d)) (not (:no-form d)))]
     d))
+
+(defn register-section!
+  "A section on the pages of one type's objects:
+  {:id :ns/name :type :ns/Type :title \"...\" :render (fn [store id] hiccup)}."
+  [{:keys [id] :as section}]
+  (swap! registry assoc-in [:sections id] section)
+  id)
+
+(defn sections-for [type]
+  (sort-by :id (filter #(= type (:type %)) (vals (:sections @registry)))))
 
 ;; ---------------------------------------------------------------- the store layer
 
