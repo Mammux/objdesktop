@@ -1,0 +1,56 @@
+# Source spec reference
+
+A spec is one EDN map. Plain EDN only: no reader tags, no code, no regex literals (patterns are strings).
+
+## Kinds
+
+- `:kind :csv` reads a CSV file: `:csv {:separator ";" :encoding "UTF-8" :file "/path/file.csv"}`.
+  Each row is a map keyed by the header row's column names (strings).
+- `:kind :http-json` fetches JSON over HTTP GET:
+  `:http {:url "https://..." :allow-hosts #{"host.example"} :headers {"Name" "value"} :auth {...}}`.
+  `:allow-hosts` must list every host contacted. Only https (plain http only to localhost).
+  `:auth` is `{:type :none}`, `{:type :bearer :env "VAR"}` or `{:type :header :name "X-Api-Key" :env "VAR"}`.
+  The secret is read from the environment variable named by `:env`. Never put a secret in a spec.
+  `:items` is the path to the list of records in each response (`[]` when the response is the list).
+  `:paginate` is `{:type :link-header}` (Link header with rel="next"), `{:type :next-field :path [...]}`
+  (a field holding the next URL), or absent. `:max-pages` limits it (default 20).
+
+## Mapping
+
+```
+:map {:type :ns/Type                ; an existing type, or one in :new-types
+      :identity [:id]               ; path to the field identifying a record; optional for CSV
+      :attrs {:ns/attr <value spec> ...}}
+```
+
+Attributes must belong to the type. A value spec is:
+
+- a path: `[:name]`, `[:account :acct]` (nested), `["Beløp"]` (CSV column), `[:tags 0]` (list index),
+  `[:tags :* :name]` (the name of every item in a list, for attributes with several values)
+- `{:path [...] :as <conversion>}` with conversions `:number` (add `:decimal ","` for decimal commas),
+  `:date` (add `:format "dd.MM.yyyy"`), `:inst` (ISO-8601 timestamps), `:html` (strip markup), `:string`
+- `{:const value}`
+- `{:ref :ns/OtherType :identity [...] :attrs {...}}` to map part of the record to a linked object,
+  for an attribute of kind `:ref`. Linked objects are deduplicated by their identity.
+
+Without `:identity`, records are identified by their mapped values (good for bank exports).
+
+## Lookups (fetched on demand from one object)
+
+Add `:lookup` to an `:http-json` spec to make an action on objects instead of a bulk import:
+
+```
+:lookup {:label "Look up company"
+         :applies-to #{:ns/Type}
+         :inputs {:name {:label "Name" :from :ns/attr :clean ["regex to remove" ...]}
+                  :id {:label "Number (optional)"}}
+         :link :ns/reference-attr}
+:http {:url "https://host/search?q={name}"
+       :url-by {:id "https://host/items/{id}"}
+       :allow-hosts #{"host"}}
+:items [:results]
+:items-by {:id []}
+```
+
+`{input}` in a URL is filled from that input. `:url-by` / `:items-by` are used when that input has a value.
+`:link` names a reference attribute on the object the action runs on. Lookups require `:map :identity`.

@@ -123,19 +123,36 @@
       (if (= type :bearer) {"Authorization" (str "Bearer " secret)} {name secret}))
     (refuse (str "Unknown auth type " type))))
 
-(defn- http-get [^URI uri headers]
-  (let [client (-> (HttpClient/newBuilder)
-                   (.followRedirects HttpClient$Redirect/NEVER)
-                   (.connectTimeout (Duration/ofSeconds 10))
-                   (.build))
-        req (-> (reduce (fn [b [k v]] (.header b k v))
-                        (-> (HttpRequest/newBuilder uri) (.timeout (Duration/ofSeconds 30)) (.GET))
-                        headers)
-                (.build))
-        resp (.send client req (HttpResponse$BodyHandlers/ofString))]
-    {:status (.statusCode resp)
-     :body (.body resp)
-     :headers (into {} (for [[k vs] (.map (.headers resp))] [(str/lower-case k) (first vs)]))}))
+(defn http-send
+  "One HTTP request. body, when given, is sent as is (set Content-Type in
+  headers). Redirects are not followed."
+  ([^URI uri headers] (http-send uri "GET" headers nil))
+  ([^URI uri method headers body]
+   (let [client (-> (HttpClient/newBuilder)
+                    (.followRedirects HttpClient$Redirect/NEVER)
+                    (.connectTimeout (Duration/ofSeconds 10))
+                    (.build))
+         publisher (if body
+                     (java.net.http.HttpRequest$BodyPublishers/ofString body)
+                     (java.net.http.HttpRequest$BodyPublishers/noBody))
+         req (-> (reduce (fn [b [k v]] (.header b k v))
+                         (-> (HttpRequest/newBuilder uri)
+                             (.timeout (Duration/ofSeconds 120))
+                             (.method method publisher))
+                         headers)
+                 (.build))
+         resp (.send client req (HttpResponse$BodyHandlers/ofString))]
+     {:status (.statusCode resp)
+      :body (.body resp)
+      :headers (into {} (for [[k vs] (.map (.headers resp))] [(str/lower-case k) (first vs)]))})))
+
+(defn- http-get [uri headers] (http-send uri headers))
+
+(defn checked-uri
+  "The URI for url if it may be contacted: its host in allow-hosts, https
+  (plain http only to localhost)."
+  [url allow-hosts]
+  (allowed-url! url allow-hosts))
 
 (defn- next-link [link-header]
   (when link-header
@@ -232,7 +249,7 @@
 
 ;; ---------------------------------------------------------------- mapping
 
-(defn- strip-html [s]
+(defn strip-html [s]
   (-> s
       (str/replace #"(?i)<br\s*/?>|</p>\s*<p>" "\n")
       (str/replace #"<[^>]*>" "")

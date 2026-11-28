@@ -289,7 +289,7 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                              (display-attr s attr v)))]])]]]]
              [:aside {:class "actions" :aria-label "Actions"}
               [:h2 "Actions"]
-              (for [a (available-actions s id)]
+              (for [a (remove :hidden? (available-actions s id))]
                 [:a {:class (if (= :any (:applies-to a)) "action generic" "action")
                      :href (action-url id (:id a))}
                  (:label a)])]])))

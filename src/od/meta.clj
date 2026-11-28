@@ -279,3 +279,69 @@
                            [:db/add e a (store/ref target)])))]
            (store/transact! s (str "Link " (store/label s id)) tx)
            id))})
+
+;; ---------------------------------------------------------------- several types at once
+
+(defn- as-kw [x] (cond (keyword? x) x (string? x) (keyword (str/replace x #"^:" "")) :else nil))
+
+(defn new-types-tx
+  "Transaction data defining new types, with the same checks as creating a
+  type and running Add attribute. Each type:
+    {:name \"Post\" :description \"...\"
+     :attributes [{:name \"text\" :kind :text :cardinality :one
+                   :ref-type :person/Person :label true} ...]}
+  Kinds and types may be given as keywords or strings."
+  [s types]
+  (let [type-keys (mapv #(type-key (:name %)) types)]
+    (when (not= (count type-keys) (count (distinct type-keys)))
+      (throw (reg/user-error "The same type is defined twice.")))
+    (doseq [k type-keys]
+      (when (reg/type-def k)
+        (throw (reg/user-error (str "There is already a type called “" (reg/type-name k) "”.")))))
+    (vec
+     (mapcat
+      (fn [{tname :name :keys [description attributes]} k]
+        (let [te (str "type:" (kw-str k))
+              attrs (for [{aname :name :keys [kind cardinality ref-type label]} attributes]
+                      (let [ak (attr-key k aname)
+                            kind (or (as-kw kind) :string)
+                            card (or (as-kw cardinality) :one)
+                            ref-type (when (= kind :ref) (as-kw ref-type))
+                            existing (attribute-object s ak)]
+                        (when-not (some #{kind} kinds)
+                          (throw (reg/user-error (str "Unknown kind " (pr-str kind) " for " (kw-str ak) "."))))
+                        (when-not (#{:one :many} card)
+                          (throw (reg/user-error (str "Cardinality for " (kw-str ak) " should be :one or :many."))))
+                        (when (reg/code-attr? ak)
+                          (throw (reg/user-error (str (kw-str ak) " is a built-in attribute."))))
+                        (when existing
+                          (let [ek (store/value s existing :attr/kind)
+                                ec (store/value s existing :attr/cardinality)]
+                            (when (not= [kind card] [ek ec])
+                              (throw (reg/user-error (str (kw-str ak) " already exists as " (kw-str ek) ", "
+                                                          (kw-str ec) " value(s)."))))))
+                        (check-fits-data s ak kind card)
+                        {:key ak :kind kind :card card :ref-type ref-type :label label
+                         :e (if existing (store/ref existing) (str "attr:" (kw-str ak)))
+                         :new? (not existing)}))]
+          (when (not= (count attrs) (count (distinct (map :key attrs))))
+            (throw (reg/user-error (str (str/trim tname) " lists the same attribute twice."))))
+          (concat
+           [[:db/add te :entity/id (str (UUID/randomUUID))]
+            [:db/add te :entity/type :meta/Type]
+            [:db/add te :type/key k]
+            [:db/add te :type/name (str/trim tname)]]
+           (when-not (str/blank? description) [[:db/add te :type/description (str/trim description)]])
+           (mapcat (fn [{:keys [key kind card ref-type label e new?]}]
+                     (concat
+                      (when new?
+                        (cond-> [[:db/add e :entity/id (str (UUID/randomUUID))]
+                                 [:db/add e :entity/type :meta/Attribute]
+                                 [:db/add e :attr/key key]
+                                 [:db/add e :attr/kind kind]
+                                 [:db/add e :attr/cardinality card]]
+                          ref-type (conj [:db/add e :attr/ref-type ref-type])))
+                      [[:db/add te :type/attribute e]]
+                      (when label [[:db/add te :type/label-attribute e]])))
+                   attrs))))
+      types type-keys))))

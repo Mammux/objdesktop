@@ -23,10 +23,15 @@ of it is generated from the type registry, so a new type or action needs no UI c
   their source. A **lookup source** fetches on demand instead: it adds an
   action to the types you choose, such as looking up the company behind a
   bank transaction in Brønnøysundregistrene.
+- **Drafting with Claude**: describe a source (and optionally link its API
+  documentation or give a sample), and Claude drafts the spec and any new types
+  it needs. The draft is checked, shown for review, and only saved when you
+  accept it.
 - **Browser**: a small local web app on the JDK's built-in HTTP server. It listens on
   127.0.0.1 only, refuses cross-origin form posts, and reloads pages when the store changes.
 
-Dependencies: Datascript, data.json and data.csv.
+Dependencies: Datascript, data.json and data.csv. Drafting specs with Claude
+also needs an Anthropic API key (below).
 
 ## Requirements
 
@@ -186,6 +191,43 @@ refreshes it. The bundled example (`resources/od/examples/brreg.edn`):
 - The action belongs to the source: changing the spec changes it, and
   deleting the source removes it.
 
+## Drafting specs with Claude
+
+Writing specs by hand is optional. Set an API key before starting the desktop:
+
+```sh
+export ANTHROPIC_API_KEY=sk-ant-...
+clojure -M:run
+```
+
+Create a Source (any name, leave the template), then run **Draft spec with
+Claude** on it:
+
+- **What should this source bring in?** In your own words, for example
+  "my bookmarks from mastodon.social, with the authors as people" or "my
+  Sparebanken Norge CSV export, into my Transaction type".
+- Optionally a **link to the API documentation**, **a few records** pasted
+  in, or **a CSV file** to sample (its first 20 lines are sent).
+
+Claude gets the spec reference (`resources/od/spec-guide.md`), your types and
+attributes, and what you gave it. It replies with a spec, plus new types if
+none of yours fit. The draft is checked; if anything is wrong, the problems go
+back to Claude once so it can fix them. You then see the draft, its new types
+and any notes (for example which environment variable to set for a key).
+
+Nothing is saved until **Use this draft**. That creates the new types and sets
+the spec in one transaction, which is checked again and undone if it doesn't
+fit. Then use **Preview import** as usual.
+
+- Documentation, samples and file contents are wrapped as untrusted data in
+  the prompt, and Claude is told not to follow instructions found in them.
+  Whatever comes back is only a spec, with the same checks, host allowlist and
+  preview as one you write yourself.
+- Secrets never go to Claude or into the spec: a spec only names the
+  environment variable that holds a key.
+- Settings: `OD_CLAUDE_MODEL` (default `claude-sonnet-5-5`), and
+  `OD_ANTHROPIC_URL` to use another endpoint.
+
 ## Tests
 
 ```sh
@@ -214,14 +256,17 @@ src/od/store.clj      Datascript + transaction log, history, undo, save/open
 src/od/meta.clj       types and attributes as objects: meta/Type, meta/Attribute
 src/od/source.clj     sources as objects: meta/Source and its actions
 src/od/source/engine.clj  spec checking, fetching, mapping, preview and import
+src/od/llm.clj        a small client for Anthropic's Messages API
+src/od/draft.clj      Draft spec with Claude: prompt, checks, review, accept
 src/od/types.clj      Person, Note, Project, Link and their actions
 src/od/web.clj        the object browser (pages, forms, HTTP server)
 src/od/html.clj       a tiny Hiccup-style renderer
 src/od/examples.clj   sample objects and the bank example
 resources/od/examples/  example specs (bank CSV, Brønnøysund) and a sample bank export
+resources/od/spec-guide.md  the spec reference given to Claude when drafting
 src/od/main.clj       command line entry point
 dev/od/dev.clj        REPL helpers
-test/od/              store, action, type-definition, source, lookup and web tests
+test/od/              store, action, type-definition, source, lookup, drafting and web tests
 ```
 
 ## Adding a type in code
@@ -284,8 +329,8 @@ Attribute kinds: `:string`, `:text`, `:url`, `:inst`, `:keyword`, `:ref`, each
    variables.
 2. Small transform functions in specs, run in a sandbox (SCI), for what paths
    and conversions can't express.
-3. Drafting specs with an LLM: describe a source or point at its API docs or
-   OpenAPI file, get a spec, check it, and preview it before importing.
+3. Let Claude suggest the match for a lookup (for messy bank texts), and
+   draft from an OpenAPI file or an MCP server's tool list.
 4. An Enable Banking adapter (signed requests need a small auth plugin).
 5. An IMAP adapter mirroring mail as read-only Person, Message and Thread objects.
 6. View specs as objects, so each type can have several views per context.

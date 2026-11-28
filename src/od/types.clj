@@ -4,6 +4,7 @@
   (:require [clojure.string :as str]
             [od.meta]
             [od.source]
+            [od.draft]
             [od.registry :as reg]
             [od.store :as store])
   (:import [java.util Date]))
