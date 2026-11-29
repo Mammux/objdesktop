@@ -98,6 +98,8 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
 
 (defn fmt-date [^Date d] (.format (SimpleDateFormat. "yyyy-MM-dd HH:mm") d))
 
+(declare same-as-link)
+
 (defn display-attr
   "Hiccup for one value of an attribute."
   [s attr v]
@@ -108,6 +110,7 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                           [:span {:class "muted"} "(no longer exists)"])
       (instance? Date v) (fmt-date v)
       (keyword? v) [:code (kw-path v)]
+      (= kind :identifier) (same-as-link (str v))
       (and (= kind :url) (string? v) (re-matches #"https?://\S+" v))
       [:a {:href v :target "_blank" :rel "noopener noreferrer"} v]
       (and (= kind :text) (:code (reg/attr-def attr))) [:pre {:class "code"} (str v)]
@@ -117,12 +120,24 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
 
 (defn- type-label [s id] (reg/type-name (store/entity-type s id)))
 
+(defn same-as-link
+  "An identifier as a link to its definition, with its name on hover, and
+  its name next to it when known (labels? true)."
+  ([x] (same-as-link x true))
+  ([x labels?]
+   (let [{:keys [label missing?]} (vocab/info x)
+         uri (vocab/expand x)]
+     (list (if (re-matches #"https?://\S+" uri)
+             [:a {:href uri :target "_blank" :rel "noopener noreferrer" :class "mono" :title (vocab/describe x)} x]
+             [:code {:title (vocab/describe x)} x])
+           (cond
+             missing? [:span {:class "error"} " (not found)"]
+             (and labels? label (vocab/wikidata-id x)) [:span {:class "muted"} (str " " label)])))))
+
 (defn same-as-links
   "Identifiers as links to what they mean."
   [ids]
-  (interpose " · "
-             (for [x ids]
-               [:a {:href (vocab/expand x) :target "_blank" :rel "noopener noreferrer" :class "mono"} x])))
+  (interpose " · " (for [x ids] (same-as-link x))))
 
 (defn- n-objects [n] (str n (if (= 1 n) " object" " objects")))
 

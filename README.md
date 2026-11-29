@@ -244,6 +244,15 @@ attribute**. Known prefixes: `schema:` (schema.org), `wd:` and `wdt:`
 (Wikidata items and properties), `foaf:`, `rel:` (RELATIONSHIP), `prov:`,
 `org:`, `vcard:`, `dcterms:`, `gx:` (GEDCOM X); see `src/od/vocab.clj`.
 
+Identifiers link to their definitions wherever they're shown. For Wikidata
+(`wd:Q476773`, `wdt:P26`), the item's name and description come from
+Wikidata: hover an identifier to see them, and the name is shown next to it.
+When you add a Wikidata identifier, it's checked to exist, which catches
+typos; if Wikidata can't be reached, it's accepted anyway. Names are kept in
+`vocab-labels.edn` next to the store file and refreshed after 30 days, so
+pages never wait for Wikidata: a name not known yet is fetched in the
+background and appears when the page is next shown.
+
 Claude sees these identifiers when drafting a spec, so it can tell that a
 source's people are your `schema:Person` type, and it is asked to give new
 types and attributes identifiers when one clearly fits.
@@ -402,6 +411,9 @@ they expire.
 ```sh
 clojure -X:test
 ```
+
+Tests run offline (they never ask Wikidata) and keep their files in
+`target/test-data`, not in `~/.object-desktop`.
 
 ## REPL
 

@@ -5,6 +5,7 @@
   (:require [clojure.java.io :as io]
             [od.examples :as examples]
             [od.http :as http]
+            [od.vocab :as vocab]
             [od.store :as store]
             [od.types]
             [od.web :as web]))
@@ -24,8 +25,9 @@
 
 (defn -main [& args]
   (let [{:keys [file port sample] :as opts} (parse-args args)
-        _ (alter-var-root #'http/*cache-dir*
-                          (constantly (io/file (.getParentFile (io/file (.getAbsolutePath (io/file file)))) "http-cache")))
+        dir (.getParentFile (io/file (.getAbsolutePath (io/file file))))
+        _ (alter-var-root #'http/*cache-dir* (constantly (io/file dir "http-cache")))
+        _ (alter-var-root #'vocab/*labels-file* (constantly (io/file dir "vocab-labels.edn")))
         s (store/open file)]
     (when (and sample (zero? (store/version s)))
       (examples/load-sample! s)

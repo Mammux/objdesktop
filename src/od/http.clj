@@ -36,7 +36,9 @@
 
 (def ^:dynamic *cache-dir*
   "Where cached responses are kept. main sets it next to the store file."
-  (io/file (System/getProperty "user.home") ".object-desktop" "http-cache"))
+  (io/file (or (System/getProperty "od.data-dir")
+               (str (io/file (System/getProperty "user.home") ".object-desktop")))
+           "http-cache"))
 
 (def ^:dynamic *contact*
   "Extra contact details for the User-Agent (an email address), from OD_CONTACT."

@@ -63,7 +63,7 @@
           {:attr :type/description :kind :text}
           {:attr :type/attribute :kind :ref :cardinality :many :ref-type :meta/Attribute}
           {:attr :type/label-attribute :kind :ref :ref-type :meta/Attribute}
-          {:attr :type/same-as :kind :string :cardinality :many}]
+          {:attr :type/same-as :kind :identifier :cardinality :many}]
   :label-attrs [:type/name]
   :list-attrs [:type/key :type/description]
   :on-create (fn [attrs]
@@ -82,7 +82,7 @@
           {:attr :attr/cardinality :kind :keyword}
           {:attr :attr/ref-type :kind :keyword}
           {:attr :attr/doc :kind :text}
-          {:attr :attr/same-as :kind :string :cardinality :many}]
+          {:attr :attr/same-as :kind :identifier :cardinality :many}]
   :label-attrs [:attr/key]
   :list-attrs [:attr/kind :attr/cardinality :attr/ref-type]})
 
@@ -156,7 +156,8 @@
   "Identifiers from text or a list, refused if any isn't valid."
   [x]
   (let [ids (if (sequential? x) (vec (distinct (map #(str/trim (str %)) x))) (vocab/parse-list x))
-        problems (keep vocab/problem ids)]
+        problems (keep vocab/problem ids)
+        problems (if (seq problems) problems (vocab/check-exist ids))]
     (when (seq problems) (throw (reg/user-error (str/join " " problems))))
     ids))
 
