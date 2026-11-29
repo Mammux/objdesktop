@@ -29,6 +29,10 @@ of it is generated from the type registry, so a new type or action needs no UI c
   sources and other tools can agree on what a Person or an Organisation is.
 - **Family**: only parents and spouses are stored; siblings, grandparents,
   cousins, in-laws and step-relations are derived by Datalog rules.
+- **Views**: how a type's objects are presented, written in a small checked
+  language and stored as objects. **Design a view with Claude** writes one
+  for you, for example decoding METARs into wind, visibility, clouds and
+  flight category.
 - **Drafting with Claude**: describe a source (and optionally link its API
   documentation or give a sample), and Claude drafts the spec and any new types
   it needs. The draft is checked, shown for review, and only saved when you
@@ -305,6 +309,40 @@ fit. Then use **Preview import** as usual.
 - Settings: `OD_CLAUDE_MODEL` (default `claude-sonnet-5-5`), and
   `OD_ANTHROPIC_URL` to use another endpoint.
 
+## Views, and designing them with Claude
+
+A **View** (under *Setup*) says how objects of one type are presented: at the
+top of each object's page (`:context :detail`), or as the rows of list pages
+(`:context :row`). It's written in a small data language: blocks (headline,
+badges, fields, tables, sections) and expressions that compute values from the
+object's attributes with regular expressions, lookup tables, arithmetic and
+conditions. The reference is `resources/od/view-guide.md`.
+
+It's data, not code: no HTML, no styling beyond a fixed set of colours, all
+values shown as escaped text, and every expression is pure and bounded
+(pattern and text sizes, list sizes and nesting are limited). A view is
+checked before it's used; one with problems isn't used, and its page says why.
+If part of a view fails on an object, only that part shows a note.
+
+**Design a view with Claude** is on every object's page:
+
+1. Say what you want ("decode the METARs for a pilot") and whether it's for
+   pages or lists.
+2. Claude gets the view reference, the type and its attributes, the current
+   view if there is one (so you can ask for changes), and up to five objects of
+   the type as examples, marked as untrusted data.
+3. The draft is checked and tried on the examples; if that fails, Claude gets
+   the problems back once to fix them.
+4. You see it rendered on your own objects. Nothing is saved until **Use this
+   view**, which adds or replaces the view in one step you can undo.
+
+You can also write or edit views by hand: create a View, or use **Edit
+attributes** on one. `resources/od/examples/metar-view.edn` is a full example
+that decodes METARs in TAC: flight category (VFR/MVFR/IFR/LIFR from ceiling
+and visibility), wind with gusts and variation, visibility (metres, CAVOK or
+statute miles), present weather in words, cloud layers, temperature and dew
+point, QNH or altimeter, and the trend, kept apart from current conditions.
+
 ## How Object Desktop talks to web services
 
 All requests go through one HTTP layer (`src/od/http.clj`), which follows the
@@ -386,17 +424,20 @@ src/od/source/xml.clj     safe XML reading into path-friendly data
 src/od/vocab.clj      shared vocabularies: prefixes and identifier checks
 src/od/http.clj       all HTTP: identification, caching, pacing, redirects, MET rules
 src/od/family.clj     family relationships: rules, the Family section, actions
+src/od/view.clj       views: the language, checks, rendering, meta/View
+src/od/design.clj     Design a view with Claude
 src/od/llm.clj        a small client for Anthropic's Messages API
 src/od/draft.clj      Draft spec with Claude: prompt, checks, review, accept
 src/od/types.clj      Person, Note, Project, Link and their actions
 src/od/web.clj        the object browser (pages, forms, HTTP server)
 src/od/html.clj       a tiny Hiccup-style renderer
 src/od/examples.clj   sample objects and the bank example
-resources/od/examples/  example specs (bank CSV, Brønnøysund, MET weather) and a sample bank export
+resources/od/examples/  example specs (bank CSV, Brønnøysund, MET weather), a METAR view, and a sample bank export
 resources/od/spec-guide.md  the spec reference given to Claude when drafting
+resources/od/view-guide.md  the view reference, for you and for Claude
 src/od/main.clj       command line entry point
 dev/od/dev.clj        REPL helpers
-test/od/              store, action, type-definition, source, lookup, drafting, XML, family, HTTP and web tests
+test/od/              store, action, type-definition, source, lookup, drafting, XML, family, HTTP, view and web tests
 ```
 
 ## Adding a type in code
@@ -463,4 +504,5 @@ Attribute kinds: `:string`, `:text`, `:url`, `:inst`, `:keyword`, `:ref`, each
    draft from an OpenAPI file or an MCP server's tool list.
 4. An Enable Banking adapter (signed requests need a small auth plugin).
 5. An IMAP adapter mirroring mail as read-only Person, Message and Thread objects.
-6. View specs as objects, so each type can have several views per context.
+6. More view blocks (charts for numbers over time, maps for coordinates), and
+   views for several objects at once (for example a METAR history per airport).

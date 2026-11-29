@@ -1,0 +1,96 @@
+;; A view for METARs in TAC (the traditional text format), decoding the raw
+;; report in :metar/text. It is written in the view language, as an example of
+;; what "Design a view with Claude" can produce; change :type and the attribute
+;; to fit your own METAR type, or ask Claude for one.
+{:type :metar/Metar
+ :context :detail
+ :vars [:raw     [:trim [:replace "=\\s*$" "" [:attr :metar/text]]]
+        :body    [:replace "^(METAR|SPECI)\\s+(COR\\s+)?" "" [:var :raw]]
+        ;; the observation itself, without the trend (TEMPO, BECMG, NOSIG) and remarks
+        :main    [:replace "\\s+(TEMPO|BECMG|NOSIG|RMK)\\b.*$" "" [:var :body]]
+        :trend   [:re "\\b((?:TEMPO|BECMG)\\b.*?)(?:\\s+RMK\\b.*)?$" [:var :body]]
+        :padded  [:str " " [:var :main] " "]
+        :station [:re "^([A-Z]{4})\\b" [:var :body]]
+        :time    [:re "\\b(\\d{6})Z\\b" [:var :body]]
+        :wind    [:re "\\b((?:\\d{3}|VRB)\\d{2,3}(?:G\\d{2,3})?(?:KT|MPS))\\b" [:var :body]]
+        :wind-dir   [:re "^(\\d{3}|VRB)" [:var :wind]]
+        :wind-speed [:num [:re "^(?:\\d{3}|VRB)(\\d{2,3})" [:var :wind]]]
+        :gust       [:num [:re "G(\\d{2,3})" [:var :wind]]]
+        :wind-unit  [:if [:matches "MPS$" [:var :wind]] "m/s" "kt"]
+        :varying    [:re "\\b(\\d{3}V\\d{3})\\b" [:var :body]]
+        :cavok   [:matches "\\bCAVOK\\b" [:var :main]]
+        :vis-raw [:re "(?:KT|MPS)\\s+(?:\\d{3}V\\d{3}\\s+)?(\\d{4})\\b" [:var :main]]
+        :vis-sm  [:re "\\s(\\d{1,2}(?:/\\d{1,2})?)SM\\b" [:var :padded]]
+        :vis     [:cond [:var :cavok] 10000
+                        [:= [:var :vis-raw] "9999"] 10000
+                        [:var :vis-raw] [:num [:var :vis-raw]]
+                        [:matches "/" [:var :vis-sm]] [:round [:* [:/ [:num [:re "^(\\d+)/" [:var :vis-sm]]]
+                                                                     [:num [:re "/(\\d+)$" [:var :vis-sm]]]] 1609]]
+                        [:var :vis-sm] [:* [:num [:var :vis-sm]] 1609]]
+        :wx      [:filter [:re-all "(?<=\\s)((?:[-+]|VC)?(?:MI|BC|PR|DR|BL|SH|TS|FZ)?(?:DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS)*)(?=\\s)" [:var :padded]]
+                  [:matches "^(?:[-+]|VC)?[A-Z]{2,}$" [:it]]]
+        :wx-text [:each [:var :wx]
+                  [:replace "\\s+(with|of)$" ""
+                   [:str [:lookup {"-" "light " "+" "heavy " "VC" "nearby: "} [:re "^([-+]|VC)" [:it]] ""]
+                         [:lookup {"SH" "showers of " "TS" "thunderstorm with " "FZ" "freezing " "BL" "blowing "
+                                   "DR" "drifting " "MI" "shallow " "BC" "patches of " "PR" "partial "}
+                          [:re "^(?:[-+]|VC)?(MI|BC|PR|DR|BL|SH|TS|FZ)" [:it]] ""]
+                         [:join [:each [:re-all "(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS)"
+                                        [:replace "^(?:[-+]|VC)?(MI|BC|PR|DR|BL|SH|TS|FZ)?" "" [:it]]]
+                                 [:lookup {"DZ" "drizzle" "RA" "rain" "SN" "snow" "SG" "snow grains" "IC" "ice crystals"
+                                           "PL" "ice pellets" "GR" "hail" "GS" "small hail" "UP" "unknown precipitation"
+                                           "BR" "mist" "FG" "fog" "FU" "smoke" "VA" "volcanic ash" "DU" "dust"
+                                           "SA" "sand" "HZ" "haze" "PO" "dust whirls" "SQ" "squalls"
+                                           "FC" "funnel cloud" "SS" "sandstorm" "DS" "duststorm"} [:it]]]
+                          " and "]]]]
+        :clouds  [:re-all "\\b((?:FEW|SCT|BKN|OVC)\\d{3}(?:CB|TCU)?|VV\\d{3})\\b" [:var :main]]
+        :ceiling [:min [:each [:filter [:var :clouds] [:matches "^(BKN|OVC|VV)" [:it]]]
+                        [:* [:num [:re "(\\d{3})" [:it]]] 100]]]
+        :temps   [:re "\\s(M?\\d{2}/(?:M?\\d{2})?)\\s" [:var :padded]]
+        :temp    [:num [:replace "M" "-" [:re "^(M?\\d{2})/" [:var :temps]]]]
+        :dew     [:num [:replace "M" "-" [:re "/(M?\\d{2})$" [:var :temps]]]]
+        :qnh     [:re "\\bQ(\\d{4})\\b" [:var :main]]
+        :altim   [:re "\\bA(\\d{4})\\b" [:var :main]]
+        :category [:cond [:not [:or [:some [:var :vis]] [:some [:var :ceiling]]]] nil
+                         [:or [:< [:var :ceiling] 500] [:< [:var :vis] 1600]] "LIFR"
+                         [:or [:< [:var :ceiling] 1000] [:< [:var :vis] 4800]] "IFR"
+                         [:or [:<= [:var :ceiling] 3000] [:<= [:var :vis] 8000]] "MVFR"
+                         :else "VFR"]]
+ :blocks
+ [[:headline [:str [:var :station] "  "
+              [:replace "^(\\d{2})(\\d{2})(\\d{2})$" "day $1, $2:$3 UTC" [:var :time]]]]
+  [:badges
+   [:badge [:var :category] [:lookup {"VFR" "good" "MVFR" "info" "IFR" "bad" "LIFR" "special"} [:var :category]]]
+   [:badge [:if [:var :cavok] "CAVOK"] "good"]
+   [:badge [:if [:matches "^SPECI\\b" [:var :raw]] "Special report (SPECI)"] "warn"]
+   [:badge [:if [:matches "(TS|CB)" [:var :main]] "Thunderstorm risk"] "bad"]]
+  [:fields
+   ["Wind" [:cond [:matches "^00000" [:var :wind]] "Calm"
+                  [:= [:var :wind-dir] "VRB"] [:str "Variable, " [:var :wind-speed] " " [:var :wind-unit]]
+                  [:some [:var :wind]]
+                  [:str [:var :wind-dir] "° at " [:var :wind-speed] " " [:var :wind-unit]
+                   [:if [:var :gust] [:str ", gusting " [:var :gust] " " [:var :wind-unit]]]
+                   [:if [:var :varying] [:str " (varying " [:replace "V" "°–" [:var :varying]] "°)"]]]]]
+   ["Visibility" [:cond [:var :cavok] "10 km or more, no cloud below 5000 ft"
+                        [:var :vis-sm] [:str [:var :vis-sm] " statute miles (about " [:var :vis] " m)"]
+                        [:>= [:var :vis] 10000] "10 km or more"
+                        [:>= [:var :vis] 5000] [:str [:round [:/ [:var :vis] 1000] 1] " km"]
+                        [:some [:var :vis]] [:str [:var :vis] " m"]]]
+   ["Weather" [:join [:var :wx-text] "; "]]
+   ["Ceiling" [:if [:var :ceiling] [:str [:var :ceiling] " ft"]]]
+   ["Temperature" [:if [:some [:var :temp]] [:str [:var :temp] " °C"]]]
+   ["Dew point" [:if [:some [:var :dew]] [:str [:var :dew] " °C (spread " [:- [:var :temp] [:var :dew]] " °C)"]]]
+   ["Pressure" [:cond [:var :qnh] [:str [:num [:var :qnh]] " hPa"]
+                      [:var :altim] [:str [:/ [:num [:var :altim]] 100] " inHg"]]]
+   ["Trend" [:cond [:matches "\\bNOSIG\\b" [:var :body]] "No significant change expected"
+                   [:var :trend] [:str [:lookup {"TEMPO" "Temporarily: " "BECMG" "Becoming: "}
+                                        [:re "^(TEMPO|BECMG)" [:var :trend]]]
+                                  [:replace "^(TEMPO|BECMG)\\s*" "" [:var :trend]]]]]]
+  [:section "Clouds"
+   [:table [:var :clouds]
+    [["Cover" [:lookup {"FEW" "Few (1–2 oktas)" "SCT" "Scattered (3–4 oktas)" "BKN" "Broken (5–7 oktas)"
+                        "OVC" "Overcast (8 oktas)" "VV" "Sky obscured"}
+               [:re "^(FEW|SCT|BKN|OVC|VV)" [:it]]]]
+     ["Height" [:str [:* [:num [:re "(\\d{3})" [:it]]] 100] " ft"]]
+     ["Type" [:lookup {"CB" "Cumulonimbus" "TCU" "Towering cumulus"} [:re "(CB|TCU)$" [:it]] ""]]]]]
+  [:code [:var :raw]]]}

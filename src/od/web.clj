@@ -8,6 +8,7 @@
             [od.html :as h :refer [raw]]
             [od.registry :as reg]
             [od.store :as store]
+            [od.view :as view]
             [od.vocab :as vocab])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.net InetSocketAddress URLDecoder]
@@ -61,6 +62,19 @@ button.small{min-height:30px;padding:4px 10px;font-size:12px}
 .buttons{display:flex;gap:8px;justify-content:flex-end}
 .error{color:#A33A00;font-weight:600}
 ul.objects{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 14px;list-style:none}ul.objects li{padding:6px 0}
+.view-detail{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 6px;display:flex;flex-direction:column;gap:10px}
+.view-row{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.view-row .v-headline{font-size:15px}.view-row .v-fields{display:flex;flex-wrap:wrap;gap:4px 14px;border:0;padding:0;background:none}
+.view-row .v-fields dt{color:var(--muted)}.view-row .v-fields dd{margin-right:6px}
+a.view-row-link{color:var(--ink);display:block}a.view-row-link:hover{text-decoration:none;background:#FAF9F6}
+.v-headline{font-size:20px;font-weight:600}.v-subtitle{color:var(--muted)}
+.v-badges{display:flex;flex-wrap:wrap;gap:6px}
+.v-badge{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:#ECEAE4;color:#3C3D44}
+.v-good{background:#DDF3E4;color:#17602F}.v-info{background:#E3E6FB;color:#23308F}.v-warn{background:#FDE7C7;color:#8A3B00}
+.v-bad{background:#FBDADA;color:#9B1C1C}.v-special{background:#F6DDF4;color:#7A1C72}
+.view .v-fields{margin:0}.v-section h3{margin:4px 0 6px}.v-list{margin:0;padding-left:20px}
+.v-table{width:auto;min-width:50%}.v-text{margin:0}.view-origin{font-size:12px;margin:0 0 14px}
+div.warning{color:#8A3B00;background:#FDF0DC;border-radius:8px;padding:4px 14px;margin-bottom:12px}
 p.credit{font-size:12px;color:var(--muted);background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:0 0 12px}
 p.warning{color:#8A3B00;background:#FDF0DC;border-radius:8px;padding:8px 12px}
 details.attrs{margin:4px 0 18px}details.attrs summary{cursor:pointer;color:var(--accent)}details.attrs table{margin-top:8px}
@@ -250,6 +264,10 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                     (when (= :many cardinality) ", many")
                     (when ref-type (list " → " [:a {:href (type-url ref-type)} (reg/type-name ref-type)]))]
                    [:td (same-as-links same-as)]])]]]]
+            (if-let [[_ row-view] (when (seq ids) (view/view-for s type :row))]
+              [:ul {:class "objects view-rows"}
+               (for [id ids]
+                 [:li [:a {:href (entity-url id) :class "view-row-link"} (view/render s id row-view)]])]
             (if (seq ids)
               [:div {:class "scroll"}
                [:table
@@ -259,7 +277,7 @@ if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')){v=t}e
                    [:tr [:td [:a {:href (entity-url id)} (store/label s id)]]
                     (for [a list-attrs]
                       [:td (interpose ", " (map #(display-attr s a %) (store/values s id a)))])])]]]
-              [:p "None yet."])
+              [:p "None yet."]))
             (when-not no-create?
               (list
                [:h2 {:id "new"} (str "New " name)]

@@ -6,6 +6,8 @@
             [od.source]
             [od.draft]
             [od.family]
+            [od.view]
+            [od.design]
             [od.registry :as reg]
             [od.store :as store])
   (:import [java.util Date]))
