@@ -208,10 +208,10 @@
              (.connectTimeout (Duration/ofSeconds 10))
              (.build))))
 
-(defn- send! [^URI uri method headers body]
+(defn- send! [^URI uri method headers body timeout-s]
   (let [req (-> (reduce (fn [b [k v]] (.header b k v))
                         (-> (HttpRequest/newBuilder uri)
-                            (.timeout (Duration/ofSeconds 120))
+                            (.timeout (Duration/ofSeconds (or timeout-s 120)))
                             (.method method (if body (HttpRequest$BodyPublishers/ofString body)
                                                 (HttpRequest$BodyPublishers/noBody))))
                         headers)
@@ -225,9 +225,9 @@
 (defn request
   "Make a request politely. url is checked with (check url) -> URI, which
   should refuse hosts that aren't allowed; redirects are checked the same
-  way. opts: :method (\"GET\"), :headers, :body.
+  way. opts: :method (\"GET\"), :headers, :body, :timeout-s (default 120).
   Returns {:status :headers :body :url :cached? :warnings}."
-  [url check {:keys [method headers body] :or {method "GET"}}]
+  [url check {:keys [method headers body timeout-s] :or {method "GET"}}]
   (let [get? (= "GET" method)
         headers (merge {"Accept-Encoding" "gzip, deflate"} headers {"User-Agent" (user-agent)})
         secret? (credentials? headers)]
@@ -247,7 +247,7 @@
                                   (assoc "If-Modified-Since" (get-in cached [:response :headers "last-modified"]))
                                   (get-in cached [:response :headers "etag"])
                                   (assoc "If-None-Match" (get-in cached [:response :headers "etag"]))))
-                  {:keys [status] :as resp} (try (send! uri method (merge headers conditional) body)
+                  {:keys [status] :as resp} (try (send! uri method (merge headers conditional) body timeout-s)
                                                  (catch java.io.IOException e
                                                    (refuse (str "Couldn't reach " (.getHost uri) ": " (ex-message e)))))
                   hs (:headers resp)]

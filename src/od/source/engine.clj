@@ -152,12 +152,13 @@
   "One HTTP request to a URI that has already been checked, through od.http
   (User-Agent, gzip, pacing, caching). Redirects stay on the same host."
   ([^URI uri headers] (http-send uri "GET" headers nil))
-  ([^URI uri method headers body]
+  ([^URI uri method headers body] (http-send uri method headers body {}))
+  ([^URI uri method headers body opts]
    (http/request (str uri)
                  (fn [u] (let [v (URI. u)]
                            (if (= (.getHost v) (.getHost uri)) (allowed-url! u #{(.getHost uri)})
                                (refuse (str "A redirect tried to leave " (.getHost uri) ": " u)))))
-                 {:method method :headers headers :body body})))
+                 (merge opts {:method method :headers headers :body body}))))
 
 (defn checked-uri
   "The URI for url if it may be contacted: its host in allow-hosts, https

@@ -165,7 +165,7 @@
   (let [system (system-prompt)
         first-message (user-message inputs)]
     (loop [messages [{:role "user" :content first-message}] rounds 1]
-      (let [reply (llm/complete {:system system :messages messages})
+      (let [reply (llm/complete {:system system :messages messages :max-tokens 16000})
             result (try {:draft (parse-reply reply)}
                         (catch clojure.lang.ExceptionInfo e
                           (if (reg/user-error? e) {:problems [(ex-message e)]} (throw e))))

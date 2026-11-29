@@ -111,7 +111,7 @@
         current (second (view/view-for s type context))
         system (system-prompt)]
     (loop [messages [{:role "user" :content (user-message s id params current)}] rounds 1]
-      (let [reply (llm/complete {:system system :messages messages :max-tokens 8000})
+      (let [reply (llm/complete {:system system :messages messages :max-tokens 32000})
             parsed (try {:d (parse-reply reply)}
                         (catch clojure.lang.ExceptionInfo e
                           (if (reg/user-error? e) {:problems [(ex-message e)]} (throw e))))

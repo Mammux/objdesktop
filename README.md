@@ -306,8 +306,13 @@ fit. Then use **Preview import** as usual.
   preview as one you write yourself.
 - Secrets never go to Claude or into the spec: a spec only names the
   environment variable that holds a key.
-- Settings: `OD_CLAUDE_MODEL` (default `claude-sonnet-5-5`), and
-  `OD_ANTHROPIC_URL` to use another endpoint.
+- Settings: `OD_CLAUDE_MODEL` (default `claude-sonnet-5-5`),
+  `OD_CLAUDE_MAX_TOKENS` (the starting room for a reply; by default 16000 for
+  specs and 32000 for views), and `OD_ANTHROPIC_URL` to use another endpoint.
+- Current models may think before they answer, and thinking counts towards
+  the reply's room. If a reply runs out of room, it's asked for again once with
+  twice as much (up to 64000); if it still doesn't fit, or Claude declines, or
+  the reply is empty, the message says which. Calls may take up to 10 minutes.
 
 ## Views, and designing them with Claude
 
