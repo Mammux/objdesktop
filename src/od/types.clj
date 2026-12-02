@@ -45,7 +45,7 @@
 (reg/register-type!
  {:type :project/Project
   :name "Project"
-  :same-as ["schema:Project"]
+  :same-as ["schema:Project", "wd:Q170584"]
   :attrs [{:attr :project/name :kind :string :same-as ["schema:name"]}
           {:attr :project/status :kind :string}
           {:attr :project/description :kind :text :same-as ["schema:description"]}
